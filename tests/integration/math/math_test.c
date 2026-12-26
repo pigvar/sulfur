@@ -1410,6 +1410,47 @@ static bool test_execution_optimization_regressions(void)
     return ok;
 }
 
+static bool test_histogram_nan(void)
+{
+    const uint64_t count = 1048576U;
+    const uint32_t bins = 256U;
+    float *vf = malloc((size_t)count * sizeof(*vf));
+    double *vd = malloc((size_t)count * sizeof(*vd));
+    uint64_t *expected = calloc(bins, sizeof(*expected));
+    uint64_t *actual = calloc(bins, sizeof(*actual));
+    sulfur_math_context *f32_ctx = NULL;
+    sulfur_math_context *f64_ctx = NULL;
+    bool ok = vf != NULL && vd != NULL && expected != NULL && actual != NULL &&
+              sulfur_math_context_create(&f32_ctx) == SULFUR_STATUS_SUCCESS &&
+              sulfur_math_context_create(&f64_ctx) == SULFUR_STATUS_SUCCESS;
+    for (uint64_t i = 0U; ok && i < count; ++i) {
+        const uint32_t bin = (uint32_t)(i % bins);
+        const bool nan = i % 4096U == 7U;
+        vf[i] = nan ? NAN : (float)bin + 0.5f;
+        vd[i] = nan ? -NAN : (double)bin + 0.5;
+        expected[bin] += nan ? 0U : 1U;
+    }
+    for (uint32_t attempt = 0U; ok && attempt < 6U; ++attempt) {
+        const sulfur_status f32_status =
+            sulfur_histogram_f32(f32_ctx, vf, count, 0.0f, (float)bins, bins, actual);
+        const bool f32_ok = f32_status == SULFUR_STATUS_SUCCESS &&
+                            memcmp(actual, expected, bins * sizeof(*actual)) == 0;
+        const sulfur_status f64_status =
+            sulfur_histogram_f64(f64_ctx, vd, count, 0.0, (double)bins, bins, actual);
+        const bool f64_ok = f64_status == SULFUR_STATUS_SUCCESS &&
+                            memcmp(actual, expected, bins * sizeof(*actual)) == 0;
+        if (!f32_ok || !f64_ok) {
+            fprintf(stderr, "histogram counted NaN attempt=%u f32=%d status=%d f64=%d status=%d\n",
+                    attempt, f32_ok, f32_status, f64_ok, f64_status);
+            ok = false;
+        }
+    }
+    sulfur_math_context_destroy(f32_ctx);
+    sulfur_math_context_destroy(f64_ctx);
+    free(vf); free(vd); free(expected); free(actual);
+    return ok;
+}
+
 int main(void)
 {
     sulfur_math_context *ctx = NULL;
@@ -1427,6 +1468,7 @@ int main(void)
               test_ray_spheres() &&
               test_nearest_neighbors() &&
               test_mandelbrot() &&
+              test_histogram_nan() &&
               test_execution_optimization_regressions();
     sulfur_math_context_destroy(ctx);
     if (!ok) {
