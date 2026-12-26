@@ -107,6 +107,20 @@ uint udiv96_64(uint rem_hi, uint rem_lo, uint lo, uvec2 d)
 }
 #endif
 
+#if TYPE_ID == 4
+bool is_nan_bits(float val)
+{
+    return (floatBitsToUint(val) & 0x7fffffffu) > 0x7f800000u;
+}
+#elif TYPE_ID == 5
+bool is_nan_bits(double val)
+{
+    const uvec2 bits = unpackDouble2x32(val);
+    const uint high = bits.y & 0x7fffffffu;
+    return high > 0x7ff00000u || (high == 0x7ff00000u && bits.x != 0u);
+}
+#endif
+
 bool compute_bin(ELEM_TYPE val, out uint bin)
 {
 #if TYPE_ID == 0
@@ -175,7 +189,7 @@ bool compute_bin(ELEM_TYPE val, out uint bin)
 #elif TYPE_ID == 4
     const float mn = uintBitsToFloat(params.min_lo);
     const float mx = uintBitsToFloat(params.max_lo);
-    if (!(val >= mn && val <= mx)) {
+    if (is_nan_bits(val) || !(val >= mn && val <= mx)) {
         return false;
     }
     if (val == mx) {
@@ -199,7 +213,7 @@ bool compute_bin(ELEM_TYPE val, out uint bin)
 #elif TYPE_ID == 5
     const double mn = packDouble2x32(uvec2(params.min_lo, params.min_hi));
     const double mx = packDouble2x32(uvec2(params.max_lo, params.max_hi));
-    if (!(val >= mn && val <= mx)) {
+    if (is_nan_bits(val) || !(val >= mn && val <= mx)) {
         return false;
     }
     if (val == mx) {
