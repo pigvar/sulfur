@@ -10,7 +10,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+
+#include "tests/support/posix.h"
 
 static const char triangle[] = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
 static const uint8_t pixel_bmp[] = {
@@ -290,7 +291,11 @@ static sulfur_status resolve_local_texture(const char *source, const char *refer
     sulfur_asset_resource *resource, sulfur_asset_location *location)
 {
     (void)location;
+#ifdef _WIN32
+    assert_int_equal(_stricmp(source, (const char *)user), 0);
+#else
     assert_string_equal(source, (const char *)user);
+#endif
     assert_string_equal(reference, "obj-fixture://storage/texture.bmp");
     if (limit < sizeof(pixel_bmp)) {
         return SULFUR_STATUS_INVALID_RANGE;
@@ -302,9 +307,10 @@ static sulfur_status resolve_local_texture(const char *source, const char *refer
 static void test_file_boundary(void **state)
 {
     (void)state;
-    char directory[] = "/tmp/sulfur-obj-test-XXXXXX";
+    char directory[1024];
+    assert_true(temporary_path(directory, sizeof(directory), "obj-XXXXXX"));
     assert_non_null(mkdtemp(directory));
-    char model[128], library[128], link_path[128];
+    char model[1088], library[1088], link_path[1088];
     snprintf(model, sizeof(model), "%s/model.obj", directory);
     snprintf(library, sizeof(library), "%s/good.mtl", directory);
     snprintf(link_path, sizeof(link_path), "%s/link.mtl", directory);

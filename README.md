@@ -81,6 +81,8 @@ Sulfur is under active development. Release SDKs are published for Linux x86-64 
     bazel test //...
     ./scripts/package-release /path/to/release-output
 
+Each test has a time limit. On a slow machine, pass `--test_timeout=<seconds>` to `bazel test` to set the limit for that run.
+
 [Build prerequisites](https://totalknowledge.github.io/sulfur/downloads.html#system-dependencies) · [Repository examples](https://totalknowledge.github.io/sulfur/examples.html) · [Technical documentation](https://totalknowledge.github.io/sulfur/technical-reference.html)
 
 ## Run on Windows

@@ -5,7 +5,7 @@
 
 #include "ui/ui_internal.h"
 
-#include <linux/input-event-codes.h>
+#include "input/input_codes.h"
 
 typedef struct fixture {
     sulfur_event_context *events;

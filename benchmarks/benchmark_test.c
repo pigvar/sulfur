@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -10,6 +12,7 @@
 #include <cmocka.h>
 
 #include "benchmarks/benchmark.h"
+#include "tests/support/posix.h"
 
 static void test_registry_and_lookup(void **state)
 {
@@ -226,7 +229,8 @@ static void test_sorting_64bit_gpu_equivalence(void **state)
 static void test_all_benchmarks_tiny_deterministic_and_json(void **state)
 {
     (void)state;
-    const char *json_file = "/tmp/sulfur_benchmark_unit_test.json";
+    char json_file[1024];
+    assert_true(temporary_path(json_file, sizeof(json_file), "sulfur_benchmark_unit_test.json"));
     char *argv[] = {
         "benchmark",
         "--size", "small",
@@ -244,7 +248,7 @@ static void test_all_benchmarks_tiny_deterministic_and_json(void **state)
         "--reduce-op", "dot",
         "--width", "64", "--height", "48", "--radius", "3", "--passes", "1",
         "--iterations", "32",
-        "--json", (char *)json_file,
+        "--json", json_file,
     };
     assert_int_equal(bench_run_cli((int)(sizeof(argv) / sizeof(argv[0])), argv), 0);
 

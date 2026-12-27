@@ -6,13 +6,15 @@
 
 #include <stdarg.h>
 #include <setjmp.h>
+#include <threads.h>
 #include <time.h>
 #include <cmocka.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+
+#include "tests/support/posix.h"
 
 #define SUCCESS SULFUR_STATUS_SUCCESS
 
@@ -44,7 +46,7 @@ static sulfur_status resolve(const char *source, const char *reference, size_t l
     }
     if (f->delayed) {
         const struct timespec delay = {.tv_nsec = 30000000};
-        nanosleep(&delay, NULL);
+        thrd_sleep(&delay, NULL);
     }
     *resource = (sulfur_asset_resource){f->bad_pointer ? NULL : f->data, f->size, release, f};
     *location = (sulfur_asset_location){.resolved = "https://example.invalid/buffer",
@@ -197,9 +199,10 @@ static void write_file(const char *path, const void *bytes, size_t size)
 static void test_filesystem(void **state)
 {
     (void)state;
-    char directory[] = "/tmp/sulfur-gltf-XXXXXX";
+    char directory[1024];
+    assert_true(temporary_path(directory, sizeof(directory), "gltf-XXXXXX"));
     assert_non_null(mkdtemp(directory));
-    char path[128], buffer_path[128], link_path[128];
+    char path[1088], buffer_path[1088], link_path[1088];
     snprintf(path, sizeof(path), "%s/model.gltf", directory);
     snprintf(buffer_path, sizeof(buffer_path), "%s/values.bin", directory);
     snprintf(link_path, sizeof(link_path), "%s/link.bin", directory);
@@ -227,7 +230,11 @@ static void test_filesystem(void **state)
     }
     sulfur_gltf_configuration cfg;
     sulfur_gltf_configuration_default(&cfg);
+#ifdef _WIN32
+    cfg.asset_root = "C:/Windows";
+#else
     cfg.asset_root = "/dev";
+#endif
     write_file(path, buffer_json, strlen(buffer_json));
     assert_int_equal(sulfur_gltf_document_load_file(path, &cfg, &diag, &document), SULFUR_STATUS_INVALID_ARGUMENT);
     assert_int_equal(diag.asset.kind, SULFUR_ASSET_UNAUTHORIZED);
@@ -535,7 +542,8 @@ static void test_mesh_conversion(void **state)
             assert_int_equal(sulfur_model_load_memory(json, (size_t)size, NULL, &model_config, NULL, &model), SUCCESS);
             assert_int_equal(sulfur_model_get_scene(model)->mesh_count, 1);
             sulfur_model_destroy(model);
-            char path[] = "/tmp/sulfur-model-XXXXXX";
+            char path[1024];
+            assert_true(temporary_path(path, sizeof(path), "model-XXXXXX"));
             const int fd = mkstemp(path);
             assert_true(fd >= 0);
             assert_int_equal(close(fd), 0);

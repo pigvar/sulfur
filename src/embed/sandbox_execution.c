@@ -414,6 +414,7 @@ struct sulfur_sandbox {
     windows_binding *bindings;
     sulfur_event_loop *loop;
     uint32_t sequence;
+    uint64_t request_broker_calls;
 };
 
 static bool packet_name(const sulfur_embed_value *value)
@@ -436,6 +437,24 @@ static sulfur_status windows_broker_call(sulfur_embed_context *context, void *ob
     (void)object;
     windows_binding *endpoint = user;
     sulfur_sandbox *sandbox = endpoint->sandbox;
+    const sulfur_execution_policy *policy = sandbox->policy;
+    const bool persistent = policy->lifetime == SULFUR_EXECUTION_PERSISTENT;
+    sandbox->usage.broker_calls += 1;
+    sandbox->request_broker_calls += 1;
+    const bool lifetime = (!persistent || policy->limits.events != 0) &&
+        sandbox->usage.broker_calls > policy->limits.events;
+    if (lifetime || (persistent && sandbox->request_broker_calls > policy->session.broker_calls_per_request)) {
+        sandbox->diagnostic = (sulfur_sandbox_diagnostic){.failure = SULFUR_SANDBOX_BROKER_LIMIT,
+            .scope = lifetime ? SULFUR_SANDBOX_SCOPE_LIFETIME : SULFUR_SANDBOX_SCOPE_REQUEST,
+            .allowance = lifetime ? policy->limits.events : policy->session.broker_calls_per_request,
+            .consumption = lifetime ? sandbox->usage.broker_calls : sandbox->request_broker_calls,
+            .request_sequence = sandbox->sequence, .state = sandbox->state, .profile = policy->profile};
+        sandbox->state = SULFUR_SANDBOX_STOPPED;
+        (void)sulfur_embed_interrupt(sandbox->context);
+        diagnostic->kind = SULFUR_EMBED_ERROR_POLICY;
+        (void)sulfur_sandbox_format_diagnostic(&sandbox->diagnostic, diagnostic->message, sizeof(diagnostic->message));
+        return SULFUR_STATUS_INVALID_RANGE;
+    }
     if (sandbox->broker == NULL) {
         diagnostic->kind = SULFUR_EMBED_ERROR_POLICY;
         snprintf(diagnostic->message, sizeof(diagnostic->message), "Broker call failed for %s (%s)",
@@ -619,7 +638,7 @@ static sulfur_status windows_handle(sulfur_sandbox *sandbox, const void *request
     sandbox->reply_data = malloc(capacity);
     sulfur_status written = sandbox->reply_data == NULL ? SULFUR_STATUS_ALLOCATION_FAILED :
         embed_value_encode(&encoded, &limits, sandbox->reply_data, capacity, &size, encode_callback, sandbox);
-    if (written == SULFUR_STATUS_SUCCESS) {
+    if (written == SULFUR_STATUS_SUCCESS && sandbox->state != SULFUR_SANDBOX_STOPPED) {
         sandbox->reply_size = size;
         sandbox->reply_status = status;
         sandbox->state = SULFUR_SANDBOX_REPLY;
@@ -694,6 +713,8 @@ sulfur_status sulfur_sandbox_create_with_runtime(const char *worker_path, const 
     sulfur_embed_configuration config = {.adapter_config = &runtime_config, .value_limits = &values,
         .allow_module = windows_allow_module, .policy_user = sandbox};
     config.memory_limit_bytes = policy->limits.memory_bytes / 2;
+    config.time_limit_ns = policy->lifetime == SULFUR_EXECUTION_PERSISTENT ? policy->session.request_wall_ns :
+        policy->limits.wall_time_ns;
     if (status == SULFUR_STATUS_SUCCESS) {
         status = sulfur_embed_context_create(sulfur_embed_javascript_adapter(), &config, &sandbox->context, NULL);
     }
@@ -738,6 +759,7 @@ sulfur_status sulfur_sandbox_submit(sulfur_sandbox *sandbox, const void *request
     }
     sandbox->sequence += 1;
     sandbox->usage.requests += 1;
+    sandbox->request_broker_calls = 0;
     sandbox->state = SULFUR_SANDBOX_PENDING;
     const sulfur_status status = windows_handle(sandbox, request, size);
     if (status != SULFUR_STATUS_SUCCESS) {
@@ -826,7 +848,11 @@ size_t sulfur_sandbox_format_diagnostic(const sulfur_sandbox_diagnostic *diagnos
     }
     const unsigned failure = diagnostic->failure;
     const char *resource = failure < sizeof(failures) / sizeof(*failures) ? failures[failure] : "unknown failure";
-    const int length = snprintf(text, capacity, "%s (errno %d)", resource, diagnostic->system_error);
+    static const char *const scopes[] = {"", "packet ", "request ", "sustained ", "lifetime ", "startup ", "idle ",
+        "shutdown ", "application "};
+    const unsigned scope = diagnostic->scope;
+    const int length = snprintf(text, capacity, "%s%s%s (errno %d)", scope < sizeof(scopes) / sizeof(*scopes) ?
+        scopes[scope] : "", resource, scope != SULFUR_SANDBOX_SCOPE_NONE ? " limit" : "", diagnostic->system_error);
     return length > 0 ? (size_t)length : 0;
 }
 

@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <sulfur/math/arithmetic.h>
 #include <sulfur/math/transform.h>
 #include <sulfur/scene.h>
@@ -10,6 +12,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <cmocka.h>
+
+#include "tests/support/posix.h"
 
 static sulfur_status motion(double time, sulfur_mat4d *matrix, void *user)
 {
@@ -404,11 +408,12 @@ static void test_frames_and_precision(void **state)
     assert_null(instance);
 }
 
-#ifdef __linux__
 static unsigned remaining;
 static bool failing;
 static unsigned remaining_reserves;
 static bool failing_reserve;
+WRAP_CALLOC
+WRAP_REALLOC
 void *__real_calloc(size_t count, size_t size);
 void *__wrap_calloc(size_t count, size_t size)
 {
@@ -481,7 +486,6 @@ static void test_allocation_failure(void **state)
     }
     fail();
 }
-#endif
 
 static void test_shared_appearance(void **state)
 {
@@ -1203,7 +1207,6 @@ static void test_subscene_publication(void **state)
     assert_int_equal(releases, 1);
 }
 
-#ifdef __linux__
 static void test_runtime_hierarchy_allocation_failure(void **state)
 {
     (void)state;
@@ -1239,7 +1242,6 @@ static void test_runtime_hierarchy_allocation_failure(void **state)
         sulfur_scene_destroy(scene);
     }
 }
-#endif
 
 static void test_instance_convention(void **state)
 {
@@ -2197,10 +2199,8 @@ int main(void)
         cmocka_unit_test(test_shared_hierarchy), cmocka_unit_test(test_definition_state), cmocka_unit_test(test_definition_copy),
         cmocka_unit_test(test_definition_resources), cmocka_unit_test(test_frames_and_precision),
         cmocka_unit_test(test_instance_convention),
-#ifdef __linux__
         cmocka_unit_test(test_allocation_failure), cmocka_unit_test(test_failed_expansion),
         cmocka_unit_test(test_runtime_hierarchy_allocation_failure),
-#endif
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

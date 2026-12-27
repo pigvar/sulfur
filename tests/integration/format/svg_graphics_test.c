@@ -6,13 +6,6 @@
 #include <stdio.h>
 #include <string.h>
 
-static bool unavailable(sulfur_status status)
-{
-    return status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION ||
-           status == SULFUR_STATUS_NO_PHYSICAL_DEVICES ||
-           status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION;
-}
-
 static sulfur_status test_nested_images(sulfur_graphics_context *graphics)
 {
     char documents[2][16384] = {
@@ -532,11 +525,6 @@ int main(void)
     if (status == SULFUR_STATUS_SUCCESS) {
         stage = "graphics context";
         status = sulfur_graphics_context_create(&graphics);
-    }
-    if (unavailable(status)) {
-        puts("SKIP: no Vulkan graphics device is available");
-        sulfur_svg_destroy(svg);
-        return 0;
     }
     if (status == SULFUR_STATUS_SUCCESS) {
         test_visual_and_state(graphics);

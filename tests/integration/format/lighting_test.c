@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <threads.h>
 #include <time.h>
 #include <cmocka.h>
 
@@ -273,6 +274,61 @@ static void test_area(void **state)
     lights[0].position.z = 1e12f;
     assert_float_equal(shade(fixture,&material,&lighting).x,0.f,.0001f);
 
+}
+
+static void test_basic_material_pixels(void **state)
+{
+    const struct fixture *fixture = *state;
+    sulfur_graphics_light lights[] = {
+        {.type = SULFUR_GRAPHICS_LIGHT_AMBIENT, .enabled = true, .color = {1,1,1}, .intensity = .1f},
+        {.type = SULFUR_GRAPHICS_LIGHT_DIRECTIONAL, .enabled = true, .color = {1,.8f,.6f}, .direction = {-.6f,0,-.8f},
+            .intensity = .5f},
+        {.type = SULFUR_GRAPHICS_LIGHT_POINT, .enabled = true, .color = {.4f,.6f,1}, .position = {.5f,.5f,1},
+            .intensity = .5f},
+        {.type = SULFUR_GRAPHICS_LIGHT_SPOT, .enabled = true, .color = {1,1,1}, .position = {0,-.5f,1},
+            .direction = {0,.4f,-.9f}, .inner_cone = .4f, .outer_cone = .8f, .intensity = .5f},
+        {.type = SULFUR_GRAPHICS_LIGHT_AREA},
+    };
+    sulfur_graphics_lighting lighting = {.lights = lights};
+    const sulfur_graphics_shading_model models[] = {SULFUR_GRAPHICS_SHADING_PBR, SULFUR_GRAPHICS_SHADING_TRADITIONAL,
+        SULFUR_GRAPHICS_SHADING_LAMBERT};
+    for (size_t i = 0U; i < sizeof(models) / sizeof(models[0]); ++i) {
+        sulfur_graphics_lit_material material;
+        assert_int_equal(sulfur_graphics_lit_material_init(&material, models[i]), SULFUR_STATUS_SUCCESS);
+        material.surface.diffuse = (sulfur_vec3f){.8f,.5f,.3f};
+        material.surface.emissive = (sulfur_vec3f){.1f,.2f,.1f};
+        material.metallic = .3f;
+        material.roughness = .4f;
+        lighting.light_count = 4U;
+        const sulfur_vec4f basic = shade(fixture, &material, &lighting);
+        assert_true(fixture->target->draws[0].basic_material);
+        lighting.light_count = 5U;
+        const sulfur_vec4f advanced = shade(fixture, &material, &lighting);
+        assert_false(fixture->target->draws[0].basic_material);
+        assert_true(basic.x > .1f);
+        assert_float_equal(basic.x, advanced.x, .00001f);
+        assert_float_equal(basic.y, advanced.y, .00001f);
+        assert_float_equal(basic.z, advanced.z, .00001f);
+        assert_float_equal(basic.w, advanced.w, .00001f);
+    }
+}
+
+static void test_sheen_albedo(void **state)
+{
+    const struct fixture *fixture = *state;
+    const sulfur_graphics_light light = {.type = SULFUR_GRAPHICS_LIGHT_DIRECTIONAL, .enabled = true,
+        .color = {1,1,1}, .direction = {0,0,-1}, .intensity = 1.f};
+    const sulfur_graphics_lighting lighting = {.lights = &light, .light_count = 1U};
+    sulfur_graphics_lit_material material;
+    assert_int_equal(sulfur_graphics_lit_material_init(&material, SULFUR_GRAPHICS_SHADING_PBR), SULFUR_STATUS_SUCCESS);
+    material.surface.diffuse = (sulfur_vec3f){1,1,1};
+    const float plain = shade(fixture, &material, &lighting).x;
+    material.layers.sheen_color = (sulfur_vec3f){1,1,1};
+    const float roughness[] = {1.f, .5f}, albedo[] = {.163764f, .5f * (.012747f + .045686f)};
+    for (size_t i = 0U; i < 2U; ++i) {
+        material.layers.sheen_roughness = roughness[i];
+        assert_float_equal(shade(fixture, &material, &lighting).x, plain * (1.f - albedo[i]), .0001f);
+    }
 }
 
 static void test_primitive_render(void **state)
@@ -2674,7 +2730,7 @@ static void test_x3d_script_geometry_pixels(void **state)
     assert_material_rgb(material_center(fixture,&scene,0,&draw),0,0,0);
     for (unsigned i = 0; i < 1000 && sulfur_x3d_runtime_scripts_pending(runtime); ++i) {
         assert_int_equal(sulfur_x3d_runtime_step(runtime,0,1),SULFUR_STATUS_SUCCESS);
-        (void)nanosleep(&(const struct timespec){.tv_nsec = 1000000},NULL);
+        (void)thrd_sleep(&(const struct timespec){.tv_nsec = 1000000},NULL);
     }
     assert_false(sulfur_x3d_runtime_scripts_pending(runtime));
     assert_null(sulfur_x3d_runtime_script_error(runtime));
@@ -2684,7 +2740,7 @@ static void test_x3d_script_geometry_pixels(void **state)
         SULFUR_STATUS_SUCCESS);
     for (unsigned i = 0; i < 1000 && sulfur_x3d_runtime_scripts_pending(runtime); ++i) {
         assert_int_equal(sulfur_x3d_runtime_step(runtime,1,1),SULFUR_STATUS_SUCCESS);
-        (void)nanosleep(&(const struct timespec){.tv_nsec = 1000000},NULL);
+        (void)thrd_sleep(&(const struct timespec){.tv_nsec = 1000000},NULL);
     }
     assert_false(sulfur_x3d_runtime_scripts_pending(runtime));
     assert_null(sulfur_x3d_runtime_script_error(runtime));
@@ -3766,7 +3822,7 @@ static void test_x3d_runtime_image_pixels(void **state)
     assert_int_equal(sulfur_graphics_scene_renderer_get_stats(scene.renderer,&initial),SULFUR_STATUS_SUCCESS);
     for (unsigned i = 0; i < 1000 && sulfur_x3d_runtime_scripts_pending(runtime); ++i) {
         assert_int_equal(sulfur_x3d_runtime_step(runtime,0,1),SULFUR_STATUS_SUCCESS);
-        (void)nanosleep(&(const struct timespec){.tv_nsec = 1000000},NULL);
+        (void)thrd_sleep(&(const struct timespec){.tv_nsec = 1000000},NULL);
     }
     assert_false(sulfur_x3d_runtime_scripts_pending(runtime));
     assert_null(sulfur_x3d_runtime_script_error(runtime));
@@ -3978,6 +4034,8 @@ int main(int argc, char **argv)
         cmocka_unit_test_setup_teardown(test_relative_scene_render, setup, teardown),
         cmocka_unit_test_setup_teardown(test_area, setup, teardown),
         cmocka_unit_test_setup_teardown(test_environment, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_basic_material_pixels, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_sheen_albedo, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

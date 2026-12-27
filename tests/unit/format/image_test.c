@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #define _POSIX_C_SOURCE 200809L
 #include <sulfur/format/image.h>
 #include "format/image/image_internal.h"
@@ -10,7 +12,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+
+#include "tests/support/posix.h"
 
 typedef struct buffer {
     uint8_t bytes[8192];
@@ -314,11 +317,8 @@ static void test_file_and_uri(void **state)
     (void)state;
     buffer png = header(1, 1, 6, 8, false);
     finish(&png, (const uint8_t[]){0,20,30,40,80}, 5U);
-    const char *directory = getenv("TEST_TMPDIR");
-    assert_non_null(directory);
     char path[1024];
-    const int length = snprintf(path, sizeof(path), "%s/image-XXXXXX", directory);
-    assert_true(length > 0 && (size_t)length < sizeof(path));
+    assert_true(temporary_path(path, sizeof(path), "image-XXXXXX"));
     const int descriptor = mkstemp(path);
     assert_true(descriptor >= 0);
     assert_int_equal(write(descriptor, png.bytes, png.length), png.length);
@@ -488,9 +488,10 @@ static void test_raw_compressed_image(void **state)
     assert_null(image);
 }
 
-#ifdef __linux__
 static unsigned fail_allocation;
 
+WRAP_MALLOC
+WRAP_CALLOC
 void *__real_malloc(size_t size);
 void *__real_calloc(size_t count, size_t size);
 
@@ -518,7 +519,6 @@ static void test_raw_image_allocation(void **state)
         assert_null(image);
     }
 }
-#endif
 
 static void webp_write_size(uint8_t *destination, uint32_t size)
 {
@@ -1142,10 +1142,8 @@ int main(void)
         cmocka_unit_test(test_ktx2_compressed_block_layout), cmocka_unit_test(test_ktx2_subresource_layout),
         cmocka_unit_test(test_basis_ktx2), cmocka_unit_test(test_basis_astc_blocks),
         cmocka_unit_test(test_raw_compressed_image),
-#ifdef __linux__
-        cmocka_unit_test(test_raw_image_allocation),
         cmocka_unit_test(test_packed_texture_retention),
-#endif
+        cmocka_unit_test(test_raw_image_allocation),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

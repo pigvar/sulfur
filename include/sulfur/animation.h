@@ -419,6 +419,10 @@ void sulfur_animation_frame_player_reschedule(sulfur_animation_frame_player *pla
 bool sulfur_animation_frame_player_seek(sulfur_animation_frame_player *player, uint32_t frame, uint32_t frame_count);
 sulfur_animation_frame_event sulfur_animation_frame_player_step(sulfur_animation_frame_player *player,
     uint32_t frame_count, double time);
+double sulfur_animation_frame_player_blend(const sulfur_animation_frame_player *player,
+    uint32_t frame_count, double time, uint32_t *next);
+sulfur_status sulfur_animation_blend_transform(const sulfur_spatial_transform *from,
+    const sulfur_spatial_transform *to, double fraction, sulfur_spatial_transform *transform);
 
 #ifdef __cplusplus
 }

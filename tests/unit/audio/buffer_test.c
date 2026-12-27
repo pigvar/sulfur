@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <sulfur/audio.h>
 
 #include <math.h>
@@ -8,6 +10,8 @@
 #include <string.h>
 
 #include <cmocka.h>
+
+#include "tests/support/posix.h"
 
 static sulfur_audio_format stereo(sulfur_audio_sample_type sample_type, sulfur_audio_sample_layout layout)
 {
@@ -36,9 +40,9 @@ static sulfur_audio_buffer_view mono_view(sulfur_audio_sample_type sample_type, 
     return (sulfur_audio_buffer_view){.format = mono(sample_type), .planes = {samples}, .frames = frames};
 }
 
-#ifdef __linux__
 static bool failing_calloc;
 static unsigned remaining_callocs;
+WRAP_CALLOC
 void *__real_calloc(size_t count, size_t size);
 void *__wrap_calloc(size_t count, size_t size)
 {
@@ -48,7 +52,6 @@ void *__wrap_calloc(size_t count, size_t size)
     }
     return __real_calloc(count, size);
 }
-#endif
 
 static void test_sample_sizes(void **state)
 {
@@ -186,7 +189,6 @@ static void test_buffer_invalid_arguments(void **state)
     sulfur_audio_buffer_destroy(buffer);
 }
 
-#ifdef __linux__
 static void test_buffer_allocation_failure(void **state)
 {
     (void)state;
@@ -200,7 +202,6 @@ static void test_buffer_allocation_failure(void **state)
         assert_null(buffer);
     }
 }
-#endif
 
 static void test_views(void **state)
 {
@@ -586,7 +587,6 @@ static void test_resampler_contract(void **state)
     assert_int_equal(sulfur_audio_resampler_latency(NULL, &consumed), SULFUR_STATUS_INVALID_ARGUMENT);
     sulfur_audio_resampler_destroy(resampler);
 
-#ifdef __linux__
     for (unsigned failure = 0U; failure < 5U; failure++) {
         failing_calloc = true;
         remaining_callocs = failure;
@@ -594,7 +594,6 @@ static void test_resampler_contract(void **state)
         assert_null(resampler);
     }
     failing_calloc = false;
-#endif
 }
 
 static void assert_speaker(const sulfur_audio_speaker *speaker, sulfur_audio_channel channel, double azimuth,
@@ -706,9 +705,7 @@ int main(void)
         cmocka_unit_test(test_format_equality_and_sizes),
         cmocka_unit_test(test_buffer_storage),
         cmocka_unit_test(test_buffer_invalid_arguments),
-#ifdef __linux__
         cmocka_unit_test(test_buffer_allocation_failure),
-#endif
         cmocka_unit_test(test_views),
         cmocka_unit_test(test_integer_to_float_conversion),
         cmocka_unit_test(test_float_to_integer_conversion),

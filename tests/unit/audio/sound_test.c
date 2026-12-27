@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <sulfur/audio.h>
 #include <sulfur/math.h>
 
@@ -12,9 +14,11 @@
 
 #include <cmocka.h>
 
-#ifdef __linux__
+#include "tests/support/posix.h"
+
 static unsigned calloc_failure_countdown;
 
+WRAP_CALLOC
 void *__real_calloc(size_t count, size_t size);
 void *__wrap_calloc(size_t count, size_t size)
 {
@@ -23,7 +27,6 @@ void *__wrap_calloc(size_t count, size_t size)
     }
     return __real_calloc(count, size);
 }
-#endif
 
 static sulfur_audio_format mono_format(sulfur_audio_sample_type sample_type)
 {
@@ -912,7 +915,6 @@ static void test_synth_contract(void **state)
     assert_int_equal(sulfur_audio_synth_render(synth, 0U, &view), SULFUR_STATUS_SUCCESS);
     sulfur_audio_synth_destroy(synth);
 
-#ifdef __linux__
     for (unsigned failure = 1U; failure <= 5U; failure++) {
         synth = (sulfur_audio_synth *)1;
         calloc_failure_countdown = failure;
@@ -920,7 +922,6 @@ static void test_synth_contract(void **state)
         assert_null(synth);
     }
     calloc_failure_countdown = 0U;
-#endif
 }
 
 static void test_spatial_state(void **state)
@@ -1779,7 +1780,6 @@ static void test_invalid_arguments(void **state)
     sulfur_audio_sound_destroy(sound);
 }
 
-#ifdef __linux__
 static void test_allocation_failure(void **state)
 {
     (void)state;
@@ -1817,7 +1817,6 @@ static void test_allocation_failure(void **state)
     assert_float_equal(output[1], ramp(1U), 0.0f);
     sulfur_audio_sound_destroy(sound);
 }
-#endif
 
 static void test_sound_seek_preserves_pause(void **state)
 {
@@ -1918,9 +1917,7 @@ int main(void)
         cmocka_unit_test(test_object_rendering),
         cmocka_unit_test(test_offline_playback),
         cmocka_unit_test(test_invalid_arguments),
-#ifdef __linux__
         cmocka_unit_test(test_allocation_failure),
-#endif
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -6,13 +6,6 @@
 #include <stdio.h>
 #include <string.h>
 
-static bool unavailable(sulfur_status status)
-{
-    return status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION ||
-        status == SULFUR_STATUS_NO_PHYSICAL_DEVICES ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION;
-}
-
 static sulfur_status frame(sulfur_ui_context *ui, sulfur_graphics_target *target,
                             float scale)
 {
@@ -322,11 +315,6 @@ int main(void)
     if (status == SULFUR_STATUS_SUCCESS) {
         status = sulfur_graphics_offscreen_target_create(graphics, 160U, 100U,
                                                           &target);
-    }
-    if (unavailable(status)) {
-        puts("SKIP: no Vulkan graphics device is available");
-        if (graphics != NULL) (void)sulfur_graphics_context_destroy(graphics);
-        return 0;
     }
     if (status == SULFUR_STATUS_SUCCESS) status = test_layout_pixels(graphics);
     if (status == SULFUR_STATUS_SUCCESS) status = sulfur_event_context_create(NULL, &events);

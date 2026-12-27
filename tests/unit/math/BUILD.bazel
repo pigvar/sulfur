@@ -18,10 +18,11 @@ cc_test(
     name = "primitive_test",
     srcs = ["primitive_test.c"],
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
-    deps = ["//:sulfur_math_native", "@cmocka//:cmocka"],
+    deps = ["//:sulfur_math_native", "//tests/support:posix", "@cmocka//:cmocka"],
     linkstatic = True,
     linkopts = select({
         "@platforms//os:linux": ["-Wl,--wrap=calloc"],
+        "@platforms//os:windows": ["/wrap:__imp_calloc"],
         "//conditions:default": [],
     }),
 )

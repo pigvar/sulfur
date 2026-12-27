@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <threads.h>
 #include <time.h>
 
 static sulfur_status wait_for_maximized(sulfur_window_context *context,
@@ -31,7 +32,7 @@ static sulfur_status wait_for_maximized(sulfur_window_context *context,
             *reached = true;
             return SULFUR_STATUS_SUCCESS;
         }
-        (void)nanosleep(&delay, NULL);
+        (void)thrd_sleep(&delay, NULL);
     }
     return SULFUR_STATUS_SUCCESS;
 }
@@ -245,7 +246,7 @@ static sulfur_status present_paced_frames(sulfur_event_loop *loop, sulfur_window
 {
     struct timespec start;
     struct timespec end = {0};
-    sulfur_status status = clock_gettime(CLOCK_MONOTONIC, &start) == 0
+    sulfur_status status = timespec_get(&start, TIME_UTC) == TIME_UTC
         ? SULFUR_STATUS_SUCCESS : SULFUR_STATUS_INITIALIZATION_FAILED;
     uint32_t presented_frames = 0U;
     for (uint32_t attempt = 0U; status == SULFUR_STATUS_SUCCESS && presented_frames < frames &&
@@ -264,7 +265,7 @@ static sulfur_status present_paced_frames(sulfur_event_loop *loop, sulfur_window
         if (status == SULFUR_STATUS_SUCCESS) status = sulfur_event_loop_dispatch(loop, 0U, NULL);
     }
     if (status == SULFUR_STATUS_SUCCESS && presented_frames != frames) return SULFUR_STATUS_INITIALIZATION_FAILED;
-    if (status == SULFUR_STATUS_SUCCESS && clock_gettime(CLOCK_MONOTONIC, &end) != 0) {
+    if (status == SULFUR_STATUS_SUCCESS && timespec_get(&end, TIME_UTC) != TIME_UTC) {
         return SULFUR_STATUS_INITIALIZATION_FAILED;
     }
     *elapsed = (uint64_t)(end.tv_sec - start.tv_sec) * 1000000000U + (uint64_t)end.tv_nsec - (uint64_t)start.tv_nsec;
@@ -333,8 +334,13 @@ static sulfur_status test_fullscreen_presentation_pacing(sulfur_window_context *
 
 static sulfur_status test_decoration_modes(sulfur_window_context *context)
 {
+#ifdef _WIN32
+    const sulfur_window_decoration_mode modes[] = {SULFUR_WINDOW_DECORATION_NONE,
+        SULFUR_WINDOW_DECORATION_AUTO, SULFUR_WINDOW_DECORATION_AUTO};
+#else
     const sulfur_window_decoration_mode modes[] = {SULFUR_WINDOW_DECORATION_NONE,
         SULFUR_WINDOW_DECORATION_SULFUR, SULFUR_WINDOW_DECORATION_LIBDECOR};
+#endif
     sulfur_window *windows[sizeof modes / sizeof modes[0]] = {0};
     sulfur_event_context *events = NULL;
     sulfur_event_loop *loop = NULL;
@@ -354,7 +360,7 @@ static sulfur_status test_decoration_modes(sulfur_window_context *context)
     config.min_height = 260U;
     for (size_t i = 0; status == SULFUR_STATUS_SUCCESS && i < sizeof modes / sizeof modes[0]; ++i) {
         config.decoration_mode = modes[i];
-        config.maximized = modes[i] == SULFUR_WINDOW_DECORATION_LIBDECOR;
+        config.maximized = i == 2;
         status = sulfur_window_create(context, &config, &windows[i]);
         if (status == SULFUR_STATUS_SUCCESS) {
             status = test_application_icon(loop, windows[i]);
@@ -372,6 +378,13 @@ static sulfur_status test_decoration_modes(sulfur_window_context *context)
              actual.framebuffer_height != actual.logical_height * actual.display_scale)) {
             status = SULFUR_STATUS_INITIALIZATION_FAILED;
         }
+#ifdef _WIN32
+        if (status == SULFUR_STATUS_SUCCESS &&
+            actual.decoration_provider != (i == 0 ? SULFUR_WINDOW_DECORATION_PROVIDER_NONE :
+                                                    SULFUR_WINDOW_DECORATION_PROVIDER_COMPOSITOR)) {
+            status = SULFUR_STATUS_INITIALIZATION_FAILED;
+        }
+#else
         if (status == SULFUR_STATUS_SUCCESS && modes[i] == SULFUR_WINDOW_DECORATION_LIBDECOR) {
             if (!actual.decorated ||
                 (actual.decoration_provider != SULFUR_WINDOW_DECORATION_PROVIDER_LIBDECOR &&
@@ -384,17 +397,32 @@ static sulfur_status test_decoration_modes(sulfur_window_context *context)
                 printf("Native request selected decoration provider %d\n", (int)actual.decoration_provider);
             }
         }
+#endif
+        /* The maximized window would cover this one, and compositors hold back frames of covered windows. */
+        if (i == 1) {
+            if (status == SULFUR_STATUS_SUCCESS) {
+                status = test_runtime_size(context, loop, windows[i]);
+            }
+            if (status == SULFUR_STATUS_SUCCESS) {
+                status = test_presentation_preferences(loop, windows[i]);
+            }
+            if (status == SULFUR_STATUS_SUCCESS) {
+                status = test_fullscreen_presentation_pacing(context, loop, windows[i]);
+            }
+        }
     }
 
-    if (status == SULFUR_STATUS_SUCCESS) {
-        status = test_runtime_size(context, loop, windows[1]);
+#ifdef _WIN32
+    config.maximized = false;
+    const sulfur_window_decoration_mode unsupported[] = {SULFUR_WINDOW_DECORATION_SULFUR, SULFUR_WINDOW_DECORATION_LIBDECOR};
+    for (size_t i = 0; status == SULFUR_STATUS_SUCCESS && i < sizeof unsupported / sizeof unsupported[0]; ++i) {
+        config.decoration_mode = unsupported[i];
+        sulfur_window *rejected = NULL;
+        if (sulfur_window_create(context, &config, &rejected) != SULFUR_STATUS_UNSUPPORTED || rejected != NULL) {
+            status = SULFUR_STATUS_INITIALIZATION_FAILED;
+        }
     }
-    if (status == SULFUR_STATUS_SUCCESS) {
-        status = test_presentation_preferences(loop, windows[1]);
-    }
-    if (status == SULFUR_STATUS_SUCCESS) {
-        status = test_fullscreen_presentation_pacing(context, loop, windows[1]);
-    }
+#endif
     sulfur_window *native = windows[2];
     bool native_tested = native != NULL;
     if (status == SULFUR_STATUS_SUCCESS && native != NULL) {
@@ -466,8 +494,12 @@ static sulfur_status test_decoration_modes(sulfur_window_context *context)
         if (status == SULFUR_STATUS_SUCCESS) {
             status = sulfur_window_request_minimize(native);
         }
-        if (status == SULFUR_STATUS_SUCCESS &&
-            sulfur_window_request_restore(native) != SULFUR_STATUS_UNSUPPORTED) {
+#ifdef _WIN32
+        const sulfur_status restored = SULFUR_STATUS_SUCCESS;
+#else
+        const sulfur_status restored = SULFUR_STATUS_UNSUPPORTED;
+#endif
+        if (status == SULFUR_STATUS_SUCCESS && sulfur_window_request_restore(native) != restored) {
             status = SULFUR_STATUS_INITIALIZATION_FAILED;
         }
     }
@@ -1454,12 +1486,6 @@ static sulfur_status test_headless_normals(void)
     sulfur_pane *pane = NULL;
     sulfur_graphics_geometry *geometries[3] = {0};
     sulfur_status status = sulfur_graphics_context_create(&graphics);
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION ||
-        status == SULFUR_STATUS_NO_PHYSICAL_DEVICES ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION) {
-        puts("SKIP: no Vulkan graphics device for surface normals");
-        return SULFUR_STATUS_SUCCESS;
-    }
     if (status == SULFUR_STATUS_SUCCESS) {
         status = sulfur_pane_create_virtual(graphics, 64U, 64U, &pane);
     }
@@ -1904,12 +1930,6 @@ static sulfur_status test_headless_materials(void)
     sulfur_graphics_geometry *geometry[3] = {0};
     sulfur_graphics_texture *textures[5] = {0};
     sulfur_status status = sulfur_graphics_context_create(&graphics);
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION ||
-        status == SULFUR_STATUS_NO_PHYSICAL_DEVICES ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION) {
-        puts("SKIP: no Vulkan graphics device for surface materials");
-        return SULFUR_STATUS_SUCCESS;
-    }
     if (status == SULFUR_STATUS_SUCCESS) {
         status = sulfur_pane_create_virtual(graphics, MATERIAL_TEST_WIDTH, MATERIAL_TEST_HEIGHT, &pane);
     }
@@ -2419,10 +2439,6 @@ int main(int argc, char **argv)
     }
     sulfur_window_context *context = NULL;
     sulfur_status status = sulfur_window_context_create(&context);
-    if (status == SULFUR_STATUS_UNSUPPORTED) {
-        puts("SKIP: no Wayland compositor is available");
-        return 0;
-    }
     if (status != SULFUR_STATUS_SUCCESS) {
         fprintf(stderr, "Wayland context failed: %s\n", sulfur_status_string(status));
         return 1;
@@ -2788,13 +2804,17 @@ int main(int argc, char **argv)
         if (status == SULFUR_STATUS_SUCCESS) {
             status = sulfur_pane_get_information(pane, &pane_info);
         }
+#ifdef _WIN32
+        /* A resizable window keeps its system resize border without decorations. */
+        const bool outer_matches = actual.outer_width >= actual.logical_width && actual.outer_height >= actual.logical_height;
+#else
+        const bool outer_matches = actual.outer_width == actual.logical_width && actual.outer_height == actual.logical_height;
+#endif
         if (status == SULFUR_STATUS_SUCCESS &&
             (requested.decorated || strcmp(requested.title, config.title) != 0 ||
              pane_info.bounds.width != actual.logical_width ||
              pane_info.bounds.height != actual.logical_height ||
-             (!actual.decorated &&
-              (actual.outer_width != actual.logical_width ||
-               actual.outer_height != actual.logical_height)))) {
+             (!actual.decorated && !outer_matches))) {
             fprintf(stderr, "Borderless pane geometry: title '%s', decorated %d, logical %ux%u, outer %ux%u, pane %ux%u\n",
                 requested.title, requested.decorated, actual.logical_width, actual.logical_height, actual.outer_width,
                 actual.outer_height, pane_info.bounds.width, pane_info.bounds.height);
@@ -2872,6 +2892,18 @@ int main(int argc, char **argv)
     if (status == SULFUR_STATUS_SUCCESS) {
         status = sulfur_window_poll_events(context);
     }
+#ifdef _WIN32
+    if (status == SULFUR_STATUS_SUCCESS &&
+        sulfur_window_frame_begin(borderless, &frame_target) != SULFUR_STATUS_RESOURCE_BUSY) {
+        status = SULFUR_STATUS_INITIALIZATION_FAILED;
+    }
+    if (status == SULFUR_STATUS_SUCCESS) {
+        status = sulfur_window_request_restore(borderless);
+    }
+    if (status == SULFUR_STATUS_SUCCESS) {
+        status = sulfur_window_poll_events(context);
+    }
+#endif
     if (status == SULFUR_STATUS_SUCCESS) {
         status = sulfur_window_frame_begin(borderless, &frame_target);
     }

@@ -1,15 +1,42 @@
 #include <sulfur/input.h>
 
 #include <stdio.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <unistd.h>
+#endif
 
 typedef struct pipe_source {
+#ifndef _WIN32
     int fd;
+#endif
     sulfur_input_context *input;
     sulfur_input_device_id device_id;
     size_t received;
 } pipe_source;
 
+static sulfur_status publish_press(pipe_source *source)
+{
+    sulfur_input_event event = {
+        .kind = SULFUR_INPUT_BUTTON_PRESSED,
+        .device_id = source->device_id,
+        .control_index = 0U,
+        .value = 1.0,
+    };
+    return sulfur_input_publish(source->input, &event);
+}
+
+#ifdef _WIN32
+static LRESULT CALLBACK window_message(HWND window, UINT message, WPARAM wide, LPARAM parameter)
+{
+    if (message == WM_APP) {
+        return publish_press((pipe_source *)parameter) == SULFUR_STATUS_SUCCESS;
+    }
+    return DefWindowProcW(window, message, wide, parameter);
+}
+#else
 static sulfur_status source_ready(void *user, uint32_t readiness)
 {
     pipe_source *source = user;
@@ -20,14 +47,9 @@ static sulfur_status source_ready(void *user, uint32_t readiness)
     if (read(source->fd, &byte, 1U) != 1) {
         return SULFUR_STATUS_INITIALIZATION_FAILED;
     }
-    sulfur_input_event event = {
-        .kind = SULFUR_INPUT_BUTTON_PRESSED,
-        .device_id = source->device_id,
-        .control_index = 0U,
-        .value = 1.0,
-    };
-    return sulfur_input_publish(source->input, &event);
+    return publish_press(source);
 }
+#endif
 
 static sulfur_event_flow receive(const void *payload, void *user)
 {
@@ -41,14 +63,27 @@ static sulfur_event_flow receive(const void *payload, void *user)
 
 int main(void)
 {
+#ifdef _WIN32
+    const WNDCLASSW type = {.lpfnWndProc = window_message, .hInstance = GetModuleHandleW(NULL),
+        .lpszClassName = L"SulfurEventLoopTest"};
+    HWND window = NULL;
+    if (RegisterClassW(&type) != 0) {
+        window = CreateWindowExW(0, type.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, type.hInstance, NULL);
+    }
+#else
     int fds[2] = {-1, -1};
+    sulfur_event_source source_id = 0U;
+#endif
     sulfur_event_context *events = NULL;
     sulfur_event_loop *loop = NULL;
     sulfur_input_context *input = NULL;
-    sulfur_event_source source_id = 0U;
     sulfur_event_subscription subscription = 0U;
+#ifdef _WIN32
+    sulfur_status status = window != NULL ? SULFUR_STATUS_SUCCESS : SULFUR_STATUS_INITIALIZATION_FAILED;
+#else
     sulfur_status status = pipe(fds) == 0
         ? SULFUR_STATUS_SUCCESS : SULFUR_STATUS_INITIALIZATION_FAILED;
+#endif
     if (status == SULFUR_STATUS_SUCCESS) {
         status = sulfur_event_context_create(NULL, &events);
     }
@@ -66,7 +101,7 @@ int main(void)
     }
     sulfur_input_control control = {.kind = SULFUR_INPUT_CONTROL_BUTTON};
     sulfur_input_device_information info = {.backend = SULFUR_INPUT_BACKEND_APPLICATION};
-    pipe_source source = {.fd = fds[0], .input = input};
+    pipe_source source = {.input = input};
     if (status == SULFUR_STATUS_SUCCESS) {
         status = sulfur_input_device_register(input, &info, &control, 1U,
                                                &source.device_id);
@@ -75,6 +110,12 @@ int main(void)
         status = sulfur_event_on(events, &sulfur_input_event_type, 0,
                                  receive, &source, &subscription);
     }
+#ifdef _WIN32
+    if (status == SULFUR_STATUS_SUCCESS && !PostMessageW(window, WM_APP, 0, (LPARAM)&source)) {
+        status = SULFUR_STATUS_INITIALIZATION_FAILED;
+    }
+#else
+    source.fd = fds[0];
     if (status == SULFUR_STATUS_SUCCESS) {
         status = sulfur_event_loop_add_source(loop, fds[0], SULFUR_EVENT_READABLE,
                                                NULL, source_ready, NULL,
@@ -83,6 +124,7 @@ int main(void)
     if (status == SULFUR_STATUS_SUCCESS && write(fds[1], "x", 1U) != 1) {
         status = SULFUR_STATUS_INITIALIZATION_FAILED;
     }
+#endif
     if (status == SULFUR_STATUS_SUCCESS) {
         status = sulfur_event_loop_wait_timeout(loop, 100000000U);
     }
@@ -99,16 +141,24 @@ int main(void)
     if (status == SULFUR_STATUS_SUCCESS && source.received != 1U) {
         status = SULFUR_STATUS_INITIALIZATION_FAILED;
     }
+#ifdef _WIN32
+    if (window != NULL) {
+        DestroyWindow(window);
+    }
+#else
     if (source_id != 0U) {
         (void)sulfur_event_loop_remove_source(loop, source_id);
     }
+#endif
     sulfur_input_context_destroy(input);
     sulfur_event_loop_destroy(loop);
     sulfur_event_context_destroy(events);
+#ifndef _WIN32
     if (fds[0] >= 0) {
         (void)close(fds[0]);
         (void)close(fds[1]);
     }
+#endif
     if (status != SULFUR_STATUS_SUCCESS) {
         fprintf(stderr, "Input Event Loop integration failed: %d\n", status);
         return 1;

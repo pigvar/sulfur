@@ -127,11 +127,6 @@ static bool test_shared_device(bool scheduler_first)
         return false;
     }
     const sulfur_status graphics_status = sulfur_graphics_context_create(&graphics);
-    if (graphics_status == SULFUR_STATUS_UNSUPPORTED) {
-        puts("SKIP: Vulkan presentation instance extensions are unavailable");
-        passed = true;
-        goto cleanup;
-    }
     if (graphics_status != SULFUR_STATUS_SUCCESS ||
         (!scheduler_first && sulfur_scheduler_create(&scheduler) != SULFUR_STATUS_SUCCESS)) {
         goto cleanup;
@@ -143,11 +138,6 @@ static bool test_shared_device(bool scheduler_first)
         }
     }
     const sulfur_status target_status = sulfur_graphics_offscreen_target_create(graphics, 8U, 8U, &target);
-    if (target_status == SULFUR_STATUS_UNSUPPORTED) {
-        puts("SKIP: no usable Vulkan Graphics device");
-        passed = true;
-        goto cleanup;
-    }
     if (target_status != SULFUR_STATUS_SUCCESS) {
         goto cleanup;
     }
@@ -225,11 +215,6 @@ int main(void)
     }
     sulfur_scheduler *scheduler = NULL;
     sulfur_status status = sulfur_scheduler_create(&scheduler);
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION ||
-        status == SULFUR_STATUS_NO_PHYSICAL_DEVICES) {
-        puts("SKIP: no Vulkan device available");
-        return 0;
-    }
     if (status != SULFUR_STATUS_SUCCESS) {
         return 1;
     }

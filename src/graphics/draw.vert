@@ -205,6 +205,59 @@ void main()
     interpolated_texcoord = vertex_texcoord;
 #endif
 }
+#elif defined(SULFUR_PRIMITIVE)
+struct Primitive {
+    vec4 bounds;
+    vec4 color;
+    vec4 detail;
+    vec4 extra;
+    vec4 clip;
+};
+layout(std430, set = 0, binding = 0) readonly buffer Primitives {
+    Primitive primitives[];
+};
+layout(location = 0) flat out uint primitive_index;
+layout(push_constant) uniform Parameters {
+    uint srgb_attachment;
+    uint capture_x;
+    uint capture_y;
+    float capture_scale;
+    float capture_center_x;
+    float capture_center_y;
+} parameters;
+
+void main()
+{
+    const vec2 corners[6] = vec2[6](vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
+                                    vec2(0.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0));
+    primitive_index = uint(gl_VertexIndex) / 6u;
+    vec4 bounds = primitives[primitive_index].bounds;
+    vec4 clip = primitives[primitive_index].clip;
+    uint kind = uint(primitives[primitive_index].extra.x + 0.5);
+    vec2 low = bounds.xy;
+    vec2 high = bounds.xy + bounds.zw;
+    vec2 margin = vec2(0.5);
+    if (kind == 2u) {
+        low = min(bounds.xy, bounds.zw);
+        high = max(bounds.xy, bounds.zw);
+        margin = vec2(primitives[primitive_index].detail.x * 0.5 + 0.5);
+    } else if (kind == 3u) {
+        high = bounds.zw;
+        margin = vec2(1.0);
+    } else if (kind == 4u) {
+        vec2 radius = max(bounds.zw * 0.5, vec2(0.0001));
+        high = bounds.xy + 2.0 * radius;
+        margin = 0.5 * radius / min(radius.x, radius.y);
+    }
+    low = max(low - margin, clip.xy);
+    high = max(min(high + margin, clip.zw), low);
+    vec2 center = vec2(parameters.capture_center_x, parameters.capture_center_y);
+    vec2 origin = center + vec2(parameters.capture_x, parameters.capture_y);
+    low = floor((low - center) * parameters.capture_scale + origin);
+    high = ceil((high - center) * parameters.capture_scale + origin);
+    vec2 pixel = clamp(mix(low, high, corners[gl_VertexIndex % 6]), vec2(0.0), 2.0 * origin);
+    gl_Position = vec4(pixel / origin - 1.0, 0.0, 1.0);
+}
 #else
 void main()
 {

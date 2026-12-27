@@ -1,23 +1,29 @@
+#define _GNU_SOURCE
+
 #define _POSIX_C_SOURCE 200809L
 #include <sulfur/cache.h>
 
-#include <pthread.h>
 #include <setjmp.h>
 #include <stdatomic.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <threads.h>
 #include <cmocka.h>
+
+#include "tests/support/posix.h"
 
 #define OK SULFUR_STATUS_SUCCESS
 #define BUSY SULFUR_STATUS_RESOURCE_BUSY
 #define INVALID SULFUR_STATUS_INVALID_ARGUMENT
 #define OOM SULFUR_STATUS_ALLOCATION_FAILED
 
-#ifdef __linux__
 static size_t allocations_until_failure = SIZE_MAX;
 
+WRAP_MALLOC
+WRAP_CALLOC
+WRAP_REALLOC
 void *__real_malloc(size_t size);
 void *__real_calloc(size_t count, size_t size);
 void *__real_realloc(void *data, size_t size);
@@ -41,7 +47,6 @@ void *__wrap_realloc(void *data, size_t size)
 {
     return fail_allocation() ? NULL : __real_realloc(data,size);
 }
-#endif
 
 struct fixture {
     uint32_t class_id;
@@ -392,7 +397,6 @@ static void test_long_graph(void **state)
     assert_int_equal(sulfur_cache_destroy(cache),OK);
 }
 
-#ifdef __linux__
 static void test_allocation_failures(void **state)
 {
     (void)state;
@@ -429,10 +433,9 @@ static void test_allocation_failures(void **state)
     assert_int_equal(sulfur_cache_destroy(cache),OK);
     assert_int_equal(f.destroyed,2);
 }
-#endif
 
 struct concurrent_cache_fixture {
-    pthread_barrier_t start, publishing;
+    atomic_uint start, publishing;
     atomic_uint loads;
     sulfur_cache *cache;
     uint32_t class_id;
@@ -444,6 +447,12 @@ struct concurrent_cache_call {
     sulfur_status status;
 };
 
+static void arrive(atomic_uint *remaining)
+{
+    (void)atomic_fetch_sub(remaining, 1U);
+    while (atomic_load(remaining) != 0U) thrd_yield();
+}
+
 static sulfur_status load_concurrently(void *user, sulfur_cache *cache, sulfur_cache_entry *entry,
     const char *key, void **object, size_t *bytes)
 {
@@ -452,7 +461,7 @@ static sulfur_status load_concurrently(void *user, sulfur_cache *cache, sulfur_c
     (void)key;
     struct concurrent_cache_fixture *fixture = user;
     if (atomic_fetch_add(&fixture->loads, 1U) == 0U) {
-        (void)pthread_barrier_wait(&fixture->publishing);
+        arrive(&fixture->publishing);
     }
     *object = &fixture->loads;
     *bytes = sizeof(fixture->loads);
@@ -466,34 +475,32 @@ static sulfur_status destroy_concurrent_object(void *user, void *object)
     return OK;
 }
 
-static void *acquire_concurrently(void *user)
+static int acquire_concurrently(void *user)
 {
     struct concurrent_cache_call *call = user;
     struct concurrent_cache_fixture *fixture = call->fixture;
-    (void)pthread_barrier_wait(&fixture->start);
+    arrive(&fixture->start);
     call->status = sulfur_cache_acquire(fixture->cache, fixture->class_id, "shared", &call->entry);
-    return NULL;
+    return 0;
 }
 
 static void test_concurrent_workers(void **state)
 {
     (void)state;
-    struct concurrent_cache_fixture fixture = {0};
+    struct concurrent_cache_fixture fixture = {.start = 3U, .publishing = 2U};
     const sulfur_cache_class cls = {.name = "workers", .load = load_concurrently, .destroy = destroy_concurrent_object,
         .user = &fixture};
     assert_int_equal(sulfur_cache_create(NULL, &fixture.cache), OK);
     assert_int_equal(sulfur_cache_register_class(fixture.cache, &cls, &fixture.class_id), OK);
-    assert_int_equal(pthread_barrier_init(&fixture.start, NULL, 3U), 0);
-    assert_int_equal(pthread_barrier_init(&fixture.publishing, NULL, 2U), 0);
     struct concurrent_cache_call calls[] = {{.fixture = &fixture}, {.fixture = &fixture}};
-    pthread_t threads[2];
+    thrd_t threads[2];
     for (size_t i = 0; i < 2U; ++i) {
-        assert_int_equal(pthread_create(&threads[i], NULL, acquire_concurrently, &calls[i]), 0);
+        assert_int_equal(thrd_create(&threads[i], acquire_concurrently, &calls[i]), thrd_success);
     }
-    (void)pthread_barrier_wait(&fixture.start);
-    (void)pthread_barrier_wait(&fixture.publishing);
+    arrive(&fixture.start);
+    arrive(&fixture.publishing);
     for (size_t i = 0; i < 2U; ++i) {
-        assert_int_equal(pthread_join(threads[i], NULL), 0);
+        assert_int_equal(thrd_join(threads[i], NULL), thrd_success);
         assert_int_equal(calls[i].status, OK);
     }
     assert_int_equal(atomic_load(&fixture.loads), 1U);
@@ -501,8 +508,6 @@ static void test_concurrent_workers(void **state)
     sulfur_cache_release(calls[0].entry);
     sulfur_cache_release(calls[1].entry);
     assert_int_equal(sulfur_cache_destroy(fixture.cache), OK);
-    assert_int_equal(pthread_barrier_destroy(&fixture.start), 0);
-    assert_int_equal(pthread_barrier_destroy(&fixture.publishing), 0);
 }
 
 int main(void)
@@ -515,9 +520,7 @@ int main(void)
         cmocka_unit_test(test_errors_and_accounting),
         cmocka_unit_test(test_long_graph),
         cmocka_unit_test(test_concurrent_workers),
-#ifdef __linux__
         cmocka_unit_test(test_allocation_failures),
-#endif
     };
     return cmocka_run_group_tests(tests,NULL,NULL);
 }

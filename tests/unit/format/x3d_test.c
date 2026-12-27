@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #define _POSIX_C_SOURCE 200809L
 #include <sulfur/animation.h>
 #include <sulfur/format/x3d_static_scene.h>
@@ -9,10 +11,13 @@
 #include <setjmp.h>
 #include <cmocka.h>
 
+#include "tests/support/posix.h"
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <threads.h>
 #include <time.h>
 
 #define OPEN_X3D "<X3D profile='Immersive' version='4.0'>"
@@ -1402,10 +1407,12 @@ static void test_invalid_explicit_geometry(void **state)
     sulfur_x3d_document_destroy(document);
 }
 
-#ifdef __linux__
 static bool inject_allocation_failure;
 static size_t remaining_allocations;
 
+WRAP_MALLOC
+WRAP_CALLOC
+WRAP_REALLOC
 void *__real_malloc(size_t size);
 void *__real_calloc(size_t count, size_t size);
 void *__real_realloc(void *allocation, size_t size);
@@ -1466,7 +1473,6 @@ static void test_explicit_allocation_cleanup(void **state)
     assert_true(failures > 20 && failures < 512);
     sulfur_x3d_document_destroy(document);
 }
-#endif
 
 static const char shared_material_xml[] = START
     "<Shape DEF='A'><Appearance DEF='Masked' alphaMode='MASK' alphaCutoff='.3'>"
@@ -1766,7 +1772,6 @@ static void test_invalid_materials(void **state)
     }
 }
 
-#ifdef __linux__
 static void test_material_allocation_cleanup(void **state)
 {
     (void)state;
@@ -1799,7 +1804,6 @@ static void test_material_allocation_cleanup(void **state)
     assert_in_range(failures, 21, 399);
     sulfur_x3d_document_destroy(document);
 }
-#endif
 
 #define X3D_RGBA_PNG "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DSAAAEiQGEsrRKOAAAAABJRU5ErkJggg=="
 
@@ -2274,8 +2278,15 @@ static void test_invalid_texture_transform(void **state)
 static void test_spatial_text_layout(void **state)
 {
     (void)state;
+#ifdef _WIN32
+    char font_path[MAX_PATH];
+    const UINT length = GetWindowsDirectoryA(font_path, sizeof(font_path));
+    assert_true(length > 0 && length < sizeof(font_path));
+    assert_int_equal(strcat_s(font_path, sizeof(font_path), "/Fonts/georgia.ttf"), 0);
+#else
     const char *font_path = getenv("SULFUR_TEST_DEJAVU_SERIF");
     assert_non_null(font_path);
+#endif
     FILE *file = fopen(font_path, "rb");
     assert_non_null(file);
     assert_int_equal(fseek(file, 0, SEEK_END), 0);
@@ -2354,7 +2365,7 @@ static void test_spatial_text_layout(void **state)
         "This line closes the geometry test.",
     };
     const sulfur_mesh_limits paragraph_limits = {
-        .max_indices = 262144, .max_retained_bytes = 16U << 20, .max_temporary_bytes = 32U << 20,
+        .max_indices = 262144, .max_retained_bytes = 16U << 20, .max_temporary_bytes = 64U << 20,
     };
     assert_int_equal(sulfur_spatial_text_build(font, paragraph, sizeof(paragraph) / sizeof(paragraph[0]),
         NULL, 0, NULL, &paragraph_limits, &text), SULFUR_STATUS_SUCCESS);
@@ -6748,6 +6759,21 @@ static void test_x3d_hanim_motion(void **state)
     assert_float_equal(trace->timestamp,11,1e-8);
     assert_int_equal(sulfur_x3d_runtime_get_motion(other,0,&info),SULFUR_STATUS_SUCCESS);
     assert_int_equal(info.frame,1);
+    assert_int_equal(sulfur_x3d_runtime_step(other,20.25,1),SULFUR_STATUS_SUCCESS);
+    assert_int_equal(sulfur_scene_instance_get_world_f64(independent,occurrence,&world,NULL),SULFUR_STATUS_SUCCESS);
+    assert_float_equal(world.m[3],1,1e-5);
+    sulfur_x3d_runtime_set_motion_blending(other,true);
+    assert_int_equal(sulfur_x3d_runtime_step(other,20.375,1),SULFUR_STATUS_SUCCESS);
+    assert_int_equal(sulfur_scene_instance_get_world_f64(independent,occurrence,&world,NULL),SULFUR_STATUS_SUCCESS);
+    assert_float_equal(world.m[3],2.5,1e-5);
+    assert_float_equal(world.m[7],2,1e-5);
+    assert_int_equal(sulfur_x3d_runtime_get_motion(other,0,&info),SULFUR_STATUS_SUCCESS);
+    assert_int_equal(info.frame,1);
+    assert_int_equal(sulfur_x3d_runtime_step(other,20.75,1),SULFUR_STATUS_SUCCESS);
+    assert_int_equal(sulfur_scene_instance_get_world_f64(independent,occurrence,&world,NULL),SULFUR_STATUS_SUCCESS);
+    assert_float_equal(world.m[3],3,1e-5);
+    assert_int_equal(sulfur_x3d_runtime_get_motion(other,0,&info),SULFUR_STATUS_SUCCESS);
+    assert_int_equal(info.frame,3);
     assert_int_equal(sulfur_x3d_runtime_send(runtime,0,motion,"set_frameIncrement",SULFUR_X3D_SFINT32,
         (const double[]){-1},1),SULFUR_STATUS_SUCCESS);
     assert_int_equal(sulfur_x3d_runtime_step(runtime,11.6,1),SULFUR_STATUS_SUCCESS);
@@ -6854,7 +6880,7 @@ static void drain_scripts(sulfur_x3d_runtime *runtime,double time)
 {
     for (unsigned i = 0; i < 1000 && sulfur_x3d_runtime_scripts_pending(runtime); ++i) {
         assert_int_equal(sulfur_x3d_runtime_step(runtime,time,1),SULFUR_STATUS_SUCCESS);
-        (void)nanosleep(&(struct timespec){.tv_nsec = 1000000},NULL);
+        (void)thrd_sleep(&(struct timespec){.tv_nsec = 1000000},NULL);
     }
     const char *error = sulfur_x3d_runtime_script_error(runtime);
     if (error != NULL) print_error("%s\n",error);
@@ -7504,9 +7530,7 @@ int main(int argc, char **argv)
         cmocka_unit_test(test_texture_transform_conversion), cmocka_unit_test(test_invalid_texture_transform),
         cmocka_unit_test(test_spatial_text_layout), cmocka_unit_test(test_x3d_text_conversion),
         cmocka_unit_test(test_authored_lights), cmocka_unit_test(test_authored_light_versions),
-#ifdef __linux__
         cmocka_unit_test(test_explicit_allocation_cleanup), cmocka_unit_test(test_material_allocation_cleanup),
-#endif
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

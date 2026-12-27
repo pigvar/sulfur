@@ -135,11 +135,6 @@ int main(void)
 {
     sulfur_device_context *context = NULL;
     sulfur_status status = sulfur_device_init(&context);
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION ||
-        status == SULFUR_STATUS_NO_PHYSICAL_DEVICES) {
-        puts("SKIP: no Vulkan device available");
-        return 0;
-    }
     if (status != SULFUR_STATUS_SUCCESS) {
         return 1;
     }
@@ -478,7 +473,8 @@ int main(void)
             puts("PASS: concurrent multi-device execution");
         }
     } else if (compatible == 0U) {
-        puts("SKIP: no suitable compute device");
+        puts("FAIL: no suitable compute device");
+        passed = false;
     }
     for (size_t i = 0U; i < compatible; ++i) {
         if (devices[i].execution != NULL) {

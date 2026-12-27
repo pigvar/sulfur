@@ -33,7 +33,8 @@ jobs:
             libcurl4t64 libdecor-0-dev libegl1 libfontconfig1 libgl1 libpipewire-0.3-dev \
             libseccomp-dev libvulkan-dev libwayland-bin libwayland-dev libxkbcommon-dev \
             libssl3t64 libxi6 libxrender1 libxtst6 lld mesa-vulkan-drivers openssl pkgconf python3 unzip \
-            wayland-protocols xxd xz-utils
+            wayland-protocols xxd xz-utils \
+            dbus pipewire pipewire-bin weston wireplumber
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -43,8 +44,33 @@ jobs:
           bazelisk-version: 1.x
           bazelisk-cache: true
           repository-cache: true
+      - name: Start the audio service and compositor that the tests use
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/runtime" WAYLAND_DISPLAY=sulfur-test
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          mkdir -p ~/.config/pipewire/pipewire.conf.d
+          cat > ~/.config/pipewire/pipewire.conf.d/test-devices.conf <<'EOF'
+          context.objects = [
+            { factory = adapter args = { factory.name = support.null-audio-sink node.name = test-sink node.description = "Test sink" media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true } }
+            { factory = adapter args = { factory.name = support.null-audio-sink node.name = test-source node.description = "Test source" media.class = Audio/Source/Virtual audio.position = [ FL FR ] object.linger = true } }
+          ]
+          EOF
+          dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork
+          nohup pipewire > "$RUNNER_TEMP/pipewire.log" 2>&1 &
+          sleep 1
+          nohup wireplumber > "$RUNNER_TEMP/wireplumber.log" 2>&1 &
+          nohup weston --backend=headless --socket="$WAYLAND_DISPLAY" --width=1920 --height=1080 --idle-time=0 \
+            > "$RUNNER_TEMP/weston.log" 2>&1 &
+          for _ in $(seq 20); do
+            [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break
+            sleep 1
+          done
+          wpctl status
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          echo "WAYLAND_DISPLAY=$WAYLAND_DISPLAY" >> "$GITHUB_ENV"
       - name: Run test suite
-        run: bazel test --config=release --test_output=errors //tests/...
+        run: bazel test --config=release --build_tests_only --test_output=errors //...
       - name: Build, package and test the Linux SDK
         run: ./scripts/package-release "$RUNNER_TEMP/sdk-download"
       - name: Upload SDK archive and checksum

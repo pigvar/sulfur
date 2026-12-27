@@ -35,6 +35,7 @@ cc_library(
     includes = ["src"],
     linkopts = _PTHREAD_LINKOPTS,
     visibility = [
+        "//benchmarks:__pkg__",
         "//examples:__subpackages__",
         "//tests/integration/math:__pkg__",
     ],
@@ -1401,6 +1402,21 @@ genrule(
 ]
 
 spirv_compile(
+    name = "graphics_primitive_vert_spv",
+    srcs = ["src/graphics/draw.vert"],
+    out = "src/graphics/primitive.vert.spv",
+    flags = "-DSULFUR_PRIMITIVE",
+)
+
+spirv_embed(
+    name = "graphics_primitive_vert_embed",
+    src = ":graphics_primitive_vert_spv",
+    out = "src/graphics/primitive_vert_spirv.h",
+    symbol = "sulfur_graphics_primitive_vert_spirv",
+    aligned = True,
+)
+
+spirv_compile(
     name = "graphics_composite_frag_spv",
     srcs = ["src/graphics/draw.frag"],
     out = "src/graphics/composite.frag.spv",
@@ -1446,6 +1462,8 @@ spirv_compile(
         ("unlit", ""),
         ("traditional", "-DSULFUR_MATERIAL_TRADITIONAL"),
         ("lighting", "-DSULFUR_MATERIAL_TRADITIONAL -DSULFUR_LIGHTING"),
+        ("traditional_basic", "-DSULFUR_MATERIAL_TRADITIONAL -DSULFUR_BASIC_MATERIAL"),
+        ("lighting_basic", "-DSULFUR_MATERIAL_TRADITIONAL -DSULFUR_LIGHTING -DSULFUR_BASIC_MATERIAL"),
         ("shadow", "-DSULFUR_SHADOW"),
         ("shadow_opaque", "-DSULFUR_SHADOW_OPAQUE"),
         ("environment_traditional", "-DSULFUR_MATERIAL_TRADITIONAL -DSULFUR_IBL"),
@@ -1460,7 +1478,7 @@ spirv_compile(
         ("environment_lighting_optical_compact", "-DSULFUR_MATERIAL_TRADITIONAL -DSULFUR_LIGHTING -DSULFUR_IBL -DSULFUR_OPTICAL_MAPS -DSULFUR_OPTICAL_COMPACT"),
         ("environment_lighting_optical_minimal", "-DSULFUR_MATERIAL_TRADITIONAL -DSULFUR_LIGHTING -DSULFUR_IBL -DSULFUR_OPTICAL_MAPS -DSULFUR_OPTICAL_COMPACT -DSULFUR_OPTICAL_MINIMAL"),
     ]
-    for stage in (["vert"] if model == "shadow_opaque" else ["vert", "frag"])
+    for stage in (["vert"] if model == "shadow_opaque" else ["frag"] if model.endswith("_basic") else ["vert", "frag"])
 ]
 
 spirv_compile(
@@ -1722,6 +1740,7 @@ cc_library(
         "include/sulfur/graphics.h",
         "src/graphics/graphics_internal.h",
         ":graphics_vert_embed",
+        ":graphics_primitive_vert_embed",
         ":graphics_custom_draw_vert_embed",
         ":graphics_custom_post_vert_embed",
         ":graphics_frag_embed",
@@ -1741,6 +1760,8 @@ cc_library(
         ":graphics_material_lighting_frag_embed",
         ":graphics_material_shadow_vert_embed",
         ":graphics_material_shadow_opaque_vert_embed",
+        ":graphics_material_traditional_basic_frag_embed",
+        ":graphics_material_lighting_basic_frag_embed",
         ":graphics_material_shadow_frag_embed",
         ":graphics_material_environment_traditional_frag_embed",
         ":graphics_material_environment_lighting_frag_embed",
@@ -2111,6 +2132,7 @@ py_test(
     args = ["--negative-only"],
     data = [
         "MODULE.bazel",
+        "src/distribution/archives.bzl",
         "src/distribution/libraries.bzl",
     ] + glob(["include/sulfur/**/*.h"]),
 )

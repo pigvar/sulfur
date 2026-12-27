@@ -2,16 +2,15 @@
 
 #include "examples/graphics/images.h"
 
-#include <errno.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include <cmocka.h>
+
+#include "tests/support/posix.h"
 
 static void card_inner_bounds(size_t index, float gap_x, float pad_x,
     uint32_t *x0, uint32_t *y0, uint32_t *x1, uint32_t *y1)
@@ -76,32 +75,11 @@ static size_t count_distinct_from_card_bg(const uint8_t *pixels,
     return count;
 }
 
-static int run_binary(char *const argv[], bool clear_wayland)
-{
-    pid_t pid = fork();
-    assert_true(pid >= 0);
-    if (pid == 0) {
-        if (clear_wayland) {
-            (void)setenv("WAYLAND_DISPLAY", "/nonexistent/sulfur-wayland.sock", 1);
-            (void)unsetenv("WAYLAND_SOCKET");
-            (void)unsetenv("DISPLAY");
-        }
-        execv(argv[0], argv);
-        _exit(127);
-    }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        assert_int_equal(errno, EINTR);
-    }
-    assert_true(WIFEXITED(status));
-    return WEXITSTATUS(status);
-}
-
 static void test_cli_options_and_no_silent_fallback(void **state)
 {
     (void)state;
     char binary[4096];
-    images_resolve_bundled_asset("examples/graphics/images", binary, sizeof(binary));
+    images_resolve_bundled_asset("examples/graphics/images" EXECUTABLE, binary, sizeof(binary));
     assert_int_equal(access(binary, X_OK), 0);
 
     char *help_args[] = {binary, "--help", NULL};
@@ -120,7 +98,11 @@ static void test_cli_options_and_no_silent_fallback(void **state)
     assert_int_equal(run_binary(conflict, true), 2);
 
     char *no_wayland[] = {binary, "--frames", "1", NULL};
+#ifdef _WIN32
+    assert_int_equal(run_binary(no_wayland, true), 0);
+#else
     assert_int_not_equal(run_binary(no_wayland, true), 0);
+#endif
 
     static const char *const demos[] = {"png", "jpeg", "svg", "webp"};
     for (size_t i = 0U; i < sizeof(demos) / sizeof(*demos); ++i) {
@@ -419,7 +401,7 @@ static void test_external_image_files(void **state)
 {
     (void)state;
     char binary[4096];
-    images_resolve_bundled_asset("examples/graphics/images", binary, sizeof(binary));
+    images_resolve_bundled_asset("examples/graphics/images" EXECUTABLE, binary, sizeof(binary));
 
     static const struct {
         const char *asset;
@@ -488,10 +470,12 @@ static void test_external_image_files(void **state)
 static void test_native_window_if_available(void **state)
 {
     (void)state;
+#ifndef _WIN32
     const char *test_compositor = getenv("SULFUR_TEST_WAYLAND_DISPLAY");
     if (test_compositor != NULL && test_compositor[0] != '\0') {
         assert_int_equal(setenv("WAYLAND_DISPLAY", test_compositor, 1), 0);
     }
+#endif
 
     const images_options opts = {
         .initial_demo = IMAGES_DEMO_PNG,

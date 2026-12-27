@@ -90,6 +90,11 @@ vec3 sulfur_tone_map(vec3 color, float exposure_ev, uint mode)
 #endif
 
 #if defined(SULFUR_MATERIAL)
+#ifdef SULFUR_BASIC_MATERIAL
+const bool advanced = false;
+#else
+const bool advanced = true;
+#endif
 layout(location = 0) in vec4 surface_color;
 layout(location = 1) in vec2 surface_uv;
 #if defined(SULFUR_OPTICAL_COMPACT)
@@ -586,22 +591,31 @@ float sheen_lambda(float cosine, float alpha)
 
 float sheen_albedo(float cosine, float alpha)
 {
-    const float albedo[64] = float[64](
-        4.275982, 2.400061, 0.382928, 0.012616, 0.000019, 0.000000, 0.000000, 0.000000,
-        1.413425, 1.291335, 0.671915, 0.258037, 0.064552, 0.007739, 0.000199, 0.000000,
-        0.824220, 0.867184, 0.597876, 0.361035, 0.186731, 0.075164, 0.019120, 0.000597,
-        0.699180, 0.772186, 0.587723, 0.411461, 0.264611, 0.147977, 0.065968, 0.012747,
-        0.710306, 0.788549, 0.628448, 0.471096, 0.334351, 0.216121, 0.122276, 0.045686,
-        0.787567, 0.851229, 0.692701, 0.536900, 0.400244, 0.278352, 0.177576, 0.089703,
-        0.877251, 0.911748, 0.748267, 0.589751, 0.451323, 0.326953, 0.223266, 0.132087,
-        0.895681, 0.913864, 0.755019, 0.602481, 0.469966, 0.350591, 0.251134, 0.163764
-    );
     vec2 uv = sqrt(clamp(vec2(cosine, alpha), 0.0, 1.0)) * 7.0;
-    ivec2 lower = ivec2(uv);
-    ivec2 upper = min(lower + 1, ivec2(7));
-    vec2 blend = fract(uv);
-    return mix(mix(albedo[lower.y * 8 + lower.x], albedo[lower.y * 8 + upper.x], blend.x),
-        mix(albedo[upper.y * 8 + lower.x], albedo[upper.y * 8 + upper.x], blend.x), blend.y);
+    const mat4 low_near = mat4(
+        4.275982, 2.400061, 0.382928, 0.012616,
+        1.413425, 1.291335, 0.671915, 0.258037,
+        0.824220, 0.867184, 0.597876, 0.361035,
+        0.699180, 0.772186, 0.587723, 0.411461);
+    const mat4 low_far = mat4(
+        0.000019, 0.000000, 0.000000, 0.000000,
+        0.064552, 0.007739, 0.000199, 0.000000,
+        0.186731, 0.075164, 0.019120, 0.000597,
+        0.264611, 0.147977, 0.065968, 0.012747);
+    const mat4 high_near = mat4(
+        0.710306, 0.788549, 0.628448, 0.471096,
+        0.787567, 0.851229, 0.692701, 0.536900,
+        0.877251, 0.911748, 0.748267, 0.589751,
+        0.895681, 0.913864, 0.755019, 0.602481);
+    const mat4 high_far = mat4(
+        0.334351, 0.216121, 0.122276, 0.045686,
+        0.400244, 0.278352, 0.177576, 0.089703,
+        0.451323, 0.326953, 0.223266, 0.132087,
+        0.469966, 0.350591, 0.251134, 0.163764);
+    const vec4 first = vec4(0.0, 1.0, 2.0, 3.0), last = vec4(4.0, 5.0, 6.0, 7.0);
+    vec4 near_weight = max(1.0 - abs(uv.x - first), 0.0), far_weight = max(1.0 - abs(uv.x - last), 0.0);
+    return dot(max(1.0 - abs(uv.y - first), 0.0), near_weight * low_near + far_weight * low_far) +
+        dot(max(1.0 - abs(uv.y - last), 0.0), near_weight * high_near + far_weight * high_far);
 }
 
 vec3 material_brdf(MaterialResponse response, vec3 normal, vec3 view, vec3 direction)
@@ -790,6 +804,7 @@ void main()
     vec4 diffuse = material[base];
     vec4 emission = material[base + 1u];
     uvec4 flags = uvec4(material[base + 6u]);
+    if (!advanced) flags.x = 0u;
     vec4 instance_tint = vec4(1.0);
     instance_uv = vec4(1.0, 1.0, 0.0, 0.0);
 #ifndef SULFUR_SHADOW
@@ -800,8 +815,8 @@ void main()
     }
 #endif
     uint extra_offset = uint(material[base+11u].w);
-    uint extra = extra_offset != 0u ? base + extra_offset : 0u;
-    for (uint index = 0u; index < MATERIAL_UV_COUNT; ++index) {
+    uint extra = advanced && extra_offset != 0u ? base + extra_offset : 0u;
+    for (uint index = 0u; advanced && index < MATERIAL_UV_COUNT; ++index) {
         uint slot = index;
 #ifdef SULFUR_OPTICAL_COMPACT
         if (slot >= 9u) slot += 8u;
@@ -833,7 +848,7 @@ void main()
     }
 #endif
 #ifdef SULFUR_LIGHTING
-    vec4 coat = material[base + 22u];
+    vec4 coat = advanced ? material[base + 22u] : vec4(0.0);
     vec3 coat_normal = material_unit(world_normal);
     vec3 anisotropy_sample = vec3(1, 0.5, 1);
     vec2 anisotropy_uv = surface_uv;
@@ -995,7 +1010,7 @@ void main()
     occlusion *= map_factor(occlusion_map,base,extra,7u,flags,uint(pbr_channels.z));
 #endif
     vec4 specular = material[base + 20u];
-    vec4 sheen = material[base + 21u];
+    vec4 sheen = advanced ? material[base + 21u] : vec4(0.0);
 #ifdef SULFUR_PBR_LAYER_MAPS
     specular.rgb *= pbr.z;
     specular.rgb *= map_color(specular_color_map, 10u, base, extra, flags);
@@ -1007,8 +1022,8 @@ void main()
 #else
     specular.rgb *= pbr.z;
 #endif
-    vec4 optical = material[base + 23u];
-    vec4 film = material[base + 25u];
+    vec4 optical = advanced ? material[base + 23u] : vec4(0.0, 1.5, 0.0, 0.0);
+    vec4 film = advanced ? material[base + 25u] : vec4(0.0);
     float thickness_factor = 1.0;
     float film_thickness_factor = 1.0;
 #ifdef SULFUR_OPTICAL_MAPS
@@ -1018,8 +1033,8 @@ void main()
     film.x *= map_factor(iridescence_map, base, extra, 19u, flags, channels.z);
     film_thickness_factor = map_factor(film_thickness_map, base, extra, 20u, flags, channels.w);
 #endif
-    vec4 diffuse_transmission = material[base + 28u];
-    vec4 scatter = material[base + 29u];
+    vec4 diffuse_transmission = advanced ? material[base + 28u] : vec4(0.0);
+    vec4 scatter = advanced ? material[base + 29u] : vec4(0.0);
 #ifdef SULFUR_OPTICAL_MAPS
     diffuse_transmission.x *= map_factor(diffuse_transmission_map, base, extra, 21u, flags, 4u);
     diffuse_transmission.yzw *= map_color(diffuse_transmission_color_map, 22u, base, extra, flags);
@@ -1042,7 +1057,8 @@ void main()
     float directional_sheen = max_component(sheen.rgb) > 0.0 ?
         sheen_albedo(dot(normal, towards_view), sheen_alpha) : 0.0;
     float sheen_base = 1.0 - max_component(sheen.rgb) * min(1.0, directional_sheen);
-    float coat_weight = coat.x * mix(0.04, 1.0, schlick_weight(abs(dot(coat_normal, towards_view))));
+    float coat_weight = coat.x > 0.0 ?
+        coat.x * mix(0.04, 1.0, schlick_weight(abs(dot(coat_normal, towards_view)))) : 0.0;
     response_material.f0 = mix(dielectric_f0, base_color, metallic);
     response_material.roughness = roughness;
     response_material.dielectric_f0 = dielectric_f0;
@@ -1181,7 +1197,7 @@ void main()
             color += ambient_color * (light_color * light.w);
             continue;
         }
-        if (kind == 4u) {
+        if (advanced && kind == 4u) {
             vec4 axis1 = material[light_base + 2u];
             vec4 axis2 = material[light_base + 3u];
             vec3 integrated = area_integrate(source.xyz - world_position, axis1, axis2, normal, towards_view,
@@ -1267,7 +1283,7 @@ void main()
 #endif
         uint shadow_settings = uint(material[light_base + 3u].w);
         float visibility = 1.0;
-        if (shadow_settings != 0u && any(notEqual(direction, vec3(0.0))) &&
+        if (advanced && shadow_settings != 0u && any(notEqual(direction, vec3(0.0))) &&
             (layer_incidence > 0.0 || (independent_ambient && profile.w > 0.0))) {
             visibility = shadow_visibility(base, shadow_settings, kind, world_position, shadow_normal, direction, source.xyz);
         }
@@ -1324,7 +1340,7 @@ void main()
 #ifdef SULFUR_LIGHTING
     vec3 transmitted = vec3(0.0);
     float transmission = optical.x * (1.0 - metallic);
-    if (transmission > 0.0) {
+    if (advanced && transmission > 0.0) {
         uint projection = base + uint(material[base + 27u].x);
         float thickness = optical.z * thickness_factor;
         vec4 attenuation = material[base + 24u];
@@ -1989,8 +2005,6 @@ void main()
 #else
 
 layout(push_constant) uniform Parameters {
-    uint primitive_start;
-    uint primitive_count;
     uint srgb_attachment;
     uint capture_x;
     uint capture_y;
@@ -1998,6 +2012,7 @@ layout(push_constant) uniform Parameters {
     float capture_center_x;
     float capture_center_y;
 } parameters;
+layout(location = 0) flat in uint primitive_index;
 layout(location = 0) out vec4 output_color;
 
 float rectangle_coverage(vec2 point, vec4 bounds, float radius)
@@ -2186,59 +2201,52 @@ void main()
     vec2 center = vec2(parameters.capture_center_x, parameters.capture_center_y);
     vec2 point = (gl_FragCoord.xy - vec2(parameters.capture_x, parameters.capture_y) - center) /
         parameters.capture_scale + center;
-    vec3 color = vec3(0.0);
-    float total_alpha = 0.0;
     bool srgb_att = parameters.srgb_attachment != 0u;
-    for (uint i = parameters.primitive_start;
-         i < parameters.primitive_start + parameters.primitive_count; ++i) {
-        Primitive primitive = primitives[i];
-        if (point.x < primitive.clip.x || point.y < primitive.clip.y ||
-            point.x >= primitive.clip.z || point.y >= primitive.clip.w) {
-            continue;
-        }
-        uint kind = uint(primitive.extra.x + 0.5);
-        uint grad_head = uint(primitive.extra.z + 0.5);
-        uint clip_head = uint(primitive.extra.w + 0.5);
-        float coverage = 0.0;
-        if (kind == 0u || kind == 1u) {
-            coverage = rectangle_coverage(point, primitive.bounds,
-                                          kind == 1u ? primitive.detail.x : 0.0);
-            if (coverage > 0.0 && clip_head != 0u) {
-                coverage *= eval_clip_coverage(point, clip_head);
-            }
-        } else if (kind == 2u) {
-            coverage = line_coverage(point, primitive.bounds, primitive.detail.x);
-            if (coverage > 0.0 && clip_head != 0u) {
-                coverage *= eval_clip_coverage(point, clip_head);
-            }
-        } else if (kind == 4u) {
-            coverage = ellipse_coverage(point, primitive.bounds);
-            if (coverage > 0.0 && clip_head != 0u) {
-                coverage *= eval_clip_coverage(point, clip_head);
-            }
-        } else if (kind == 3u) {
-            coverage = glyph_coverage(point, primitive, clip_head);
-        }
-        if (coverage <= 0.0) {
-            continue;
-        }
-        vec3 source;
-        float alpha;
-        if (grad_head != 0u) {
-            vec4 gp = eval_gradient_paint(point, grad_head, srgb_att);
-            source = gp.rgb;
-            alpha = gp.a * coverage;
-        } else {
-            source = primitive.color.rgb;
-            if (srgb_att) {
-                source = sulfur_srgb_to_linear(source);
-            }
-            alpha = primitive.color.a * coverage;
-        }
-        color = source * alpha + color * (1.0 - alpha);
-        total_alpha = alpha + total_alpha * (1.0 - alpha);
+    Primitive primitive = primitives[primitive_index];
+    if (point.x < primitive.clip.x || point.y < primitive.clip.y ||
+        point.x >= primitive.clip.z || point.y >= primitive.clip.w) {
+        discard;
     }
-    output_color = vec4(color, total_alpha);
+    uint kind = uint(primitive.extra.x + 0.5);
+    uint grad_head = uint(primitive.extra.z + 0.5);
+    uint clip_head = uint(primitive.extra.w + 0.5);
+    float coverage = 0.0;
+    if (kind == 0u || kind == 1u) {
+        coverage = rectangle_coverage(point, primitive.bounds,
+                                      kind == 1u ? primitive.detail.x : 0.0);
+        if (coverage > 0.0 && clip_head != 0u) {
+            coverage *= eval_clip_coverage(point, clip_head);
+        }
+    } else if (kind == 2u) {
+        coverage = line_coverage(point, primitive.bounds, primitive.detail.x);
+        if (coverage > 0.0 && clip_head != 0u) {
+            coverage *= eval_clip_coverage(point, clip_head);
+        }
+    } else if (kind == 4u) {
+        coverage = ellipse_coverage(point, primitive.bounds);
+        if (coverage > 0.0 && clip_head != 0u) {
+            coverage *= eval_clip_coverage(point, clip_head);
+        }
+    } else if (kind == 3u) {
+        coverage = glyph_coverage(point, primitive, clip_head);
+    }
+    if (coverage <= 0.0) {
+        discard;
+    }
+    vec3 source;
+    float alpha;
+    if (grad_head != 0u) {
+        vec4 gp = eval_gradient_paint(point, grad_head, srgb_att);
+        source = gp.rgb;
+        alpha = gp.a * coverage;
+    } else {
+        source = primitive.color.rgb;
+        if (srgb_att) {
+            source = sulfur_srgb_to_linear(source);
+        }
+        alpha = primitive.color.a * coverage;
+    }
+    output_color = vec4(source * alpha, alpha);
 }
 #endif
 #endif

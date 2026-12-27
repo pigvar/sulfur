@@ -5,7 +5,7 @@
 
 #include <sulfur/ui.h>
 
-#include <linux/input-event-codes.h>
+#include "input/input_codes.h"
 #include <string.h>
 
 enum { width = 280, height = 192 };
@@ -43,13 +43,6 @@ static void pixels_and_hit_testing(void **state)
     sulfur_status status = sulfur_graphics_context_create(&graphics);
     if (status == SULFUR_STATUS_SUCCESS) {
         status = sulfur_graphics_offscreen_target_create(graphics, width, height, &target);
-    }
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION || status == SULFUR_STATUS_NO_PHYSICAL_DEVICES ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION) {
-        if (graphics != NULL) {
-            assert_int_equal(sulfur_graphics_context_destroy(graphics), SULFUR_STATUS_SUCCESS);
-        }
-        skip();
     }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
     sulfur_event_context *events = NULL;

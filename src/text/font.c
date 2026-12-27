@@ -222,9 +222,9 @@ static sulfur_status font_open(const char *path, sulfur_font **out)
         status : SULFUR_STATUS_UNSUPPORTED;
 }
 
-sulfur_status sulfur_font_load_default(sulfur_font **font)
-{
 #ifdef _WIN32
+static sulfur_status system_font_load(const char *const *names, size_t count, sulfur_font **font)
+{
     if (font == NULL) {
         return SULFUR_STATUS_INVALID_ARGUMENT;
     }
@@ -233,14 +233,28 @@ sulfur_status sulfur_font_load_default(sulfur_font **font)
     if (!system_fonts_directory(directory, sizeof(directory))) {
         return SULFUR_STATUS_UNSUPPORTED;
     }
-    const char *const names[] = {"segoeui.ttf", "arial.ttf"};
-    for (size_t i = 0U; i < sizeof(names) / sizeof(*names); ++i) {
+    for (size_t i = 0U; i < count; ++i) {
         int written = snprintf(path, sizeof(path), "%s/%s", directory, names[i]);
         if (written > 0 && (size_t)written < sizeof(path)) {
             sulfur_status status = font_open(path, font);
             if (status != SULFUR_STATUS_UNSUPPORTED) return status;
         }
     }
+    return SULFUR_STATUS_UNSUPPORTED;
+}
+
+sulfur_status font_load_symbols(sulfur_font **font)
+{
+    static const char *const names[] = {"seguisym.ttf", "segoeui.ttf", "arial.ttf"};
+    return system_font_load(names, sizeof(names) / sizeof(*names), font);
+}
+#endif
+
+sulfur_status sulfur_font_load_default(sulfur_font **font)
+{
+#ifdef _WIN32
+    static const char *const names[] = {"segoeui.ttf", "arial.ttf"};
+    return system_font_load(names, sizeof(names) / sizeof(*names), font);
 #else
     static const char *const paths[] = {
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
@@ -254,8 +268,8 @@ sulfur_status sulfur_font_load_default(sulfur_font **font)
         const sulfur_status status = font_open(paths[i], font);
         if (status != SULFUR_STATUS_UNSUPPORTED) return status;
     }
-#endif
     return SULFUR_STATUS_UNSUPPORTED;
+#endif
 }
 
 uint16_t sulfur_font_glyph(const struct sulfur_font *font, uint32_t codepoint)

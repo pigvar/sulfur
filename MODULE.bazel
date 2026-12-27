@@ -484,8 +484,8 @@ cc_library(
     hdrs = glob(["*.h"]),
     includes = ["."],
     copts = select({
-        "@platforms//os:windows": ["/clang:-std=gnu11", "/clang:-fwrapv", "-w"],
-        "//conditions:default": ["-std=gnu11", "-fwrapv", "-Wno-error", "-Wno-extra", "-Wno-pedantic"],
+        "@platforms//os:windows": ["/clang:-std=gnu11", "/clang:-fwrapv", "-w", "/O2"],
+        "//conditions:default": ["-std=gnu11", "-fwrapv", "-Wno-error", "-Wno-extra", "-Wno-pedantic", "-O2"],
     }),
     local_defines = ["_GNU_SOURCE", "CONFIG_VERSION='\\\"2026-06-04\\\"'"],
     linkopts = select({"@platforms//os:windows": [], "//conditions:default": ["-lm", "-lpthread"]}),

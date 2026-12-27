@@ -7,7 +7,7 @@
 
 #include "input/input_internal.h"
 
-#include <pthread.h>
+#include <threads.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -229,17 +229,17 @@ typedef struct thread_query {
     bool loop_owner;
 } thread_query;
 
-static void *query_from_thread(void *user)
+static int query_from_thread(void *user)
 {
     thread_query *query = user;
     size_t count = 0U;
     query->status = sulfur_input_device_count(query->input, &count);
     query->loop_owner = sulfur_event_loop_is_owner_thread(query->loop);
     query->attach_status = sulfur_input_attach_event_loop(query->input, query->loop);
-    return NULL;
+    return 0;
 }
 
-static void *attach_foreign_loop(void *user)
+static int attach_foreign_loop(void *user)
 {
     thread_query *query = user;
     sulfur_input_context *input = NULL;
@@ -248,7 +248,7 @@ static void *attach_foreign_loop(void *user)
         query->attach_status = sulfur_input_attach_event_loop(input, query->loop);
     }
     sulfur_input_context_destroy(input);
-    return NULL;
+    return 0;
 }
 
 static void test_owner_thread(void **state)
@@ -261,14 +261,14 @@ static void test_owner_thread(void **state)
     assert_int_equal(sulfur_event_loop_create(events, NULL, &loop), SULFUR_STATUS_SUCCESS);
     assert_int_equal(sulfur_input_context_create(&input), SULFUR_STATUS_SUCCESS);
     thread_query query = {.input = input, .loop = loop};
-    pthread_t thread;
-    assert_int_equal(pthread_create(&thread, NULL, query_from_thread, &query), 0);
-    assert_int_equal(pthread_join(thread, NULL), 0);
+    thrd_t thread;
+    assert_int_equal(thrd_create(&thread, query_from_thread, &query), thrd_success);
+    assert_int_equal(thrd_join(thread, NULL), thrd_success);
     assert_int_equal(query.status, SULFUR_STATUS_INVALID_ARGUMENT);
     assert_int_equal(query.attach_status, SULFUR_STATUS_INVALID_ARGUMENT);
     assert_false(query.loop_owner);
-    assert_int_equal(pthread_create(&thread, NULL, attach_foreign_loop, &query), 0);
-    assert_int_equal(pthread_join(thread, NULL), 0);
+    assert_int_equal(thrd_create(&thread, attach_foreign_loop, &query), thrd_success);
+    assert_int_equal(thrd_join(thread, NULL), thrd_success);
     assert_int_equal(query.status, SULFUR_STATUS_SUCCESS);
     assert_int_equal(query.attach_status, SULFUR_STATUS_INVALID_ARGUMENT);
     sulfur_input_context_destroy(input);
@@ -355,6 +355,7 @@ static void test_disconnection_after_loss(void **state)
     sulfur_event_context_destroy(events);
 }
 
+#ifndef _WIN32
 static void test_wayland_events(void **state)
 {
     (void)state;
@@ -398,6 +399,7 @@ static void test_wayland_events(void **state)
     sulfur_event_loop_destroy(loop);
     sulfur_event_context_destroy(events);
 }
+#endif
 
 static void test_text_and_clipboard_application_backend(void **state)
 {
@@ -669,7 +671,9 @@ int main(void)
         cmocka_unit_test(test_owner_thread),
         cmocka_unit_test(test_pending_retry_cancellation),
         cmocka_unit_test(test_disconnection_after_loss),
+#ifndef _WIN32
         cmocka_unit_test(test_wayland_events),
+#endif
         cmocka_unit_test(test_text_and_clipboard_application_backend),
         cmocka_unit_test(test_system_clipboard),
         cmocka_unit_test(test_bounded_text_edit), cmocka_unit_test(test_key_text_capture),

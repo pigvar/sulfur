@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <audio/audio_internal.h>
 
 #include <setjmp.h>
@@ -8,6 +10,8 @@
 #include <string.h>
 
 #include <cmocka.h>
+
+#include "tests/support/posix.h"
 
 typedef struct test_backend_probe {
     sulfur_status connect_result;
@@ -180,7 +184,6 @@ static sulfur_audio_backend test_backend(test_backend_probe *probe)
     };
 }
 
-#ifdef __linux__
 static bool failing_calloc;
 static bool failing_allocation;
 static unsigned remaining_allocations;
@@ -194,6 +197,9 @@ static bool fail_allocation(void)
     return false;
 }
 
+WRAP_CALLOC
+WRAP_MALLOC
+WRAP_REALLOC
 void *__real_calloc(size_t count, size_t size);
 void *__wrap_calloc(size_t count, size_t size)
 {
@@ -215,7 +221,6 @@ void *__wrap_realloc(void *pointer, size_t size)
 {
     return fail_allocation() ? NULL : __real_realloc(pointer, size);
 }
-#endif
 
 static const sulfur_audio_device_information test_devices[] = {
     {.id = 41U, .name = "speakers", .description = "Built-in Speakers",
@@ -681,7 +686,9 @@ static void test_playback_unsupported(void **state)
     sulfur_audio_context *context = NULL;
     sulfur_audio_stream *stream = NULL;
     assert_int_equal(sulfur_audio_context_create(&context), SULFUR_STATUS_SUCCESS);
+#ifndef _WIN32
     assert_int_equal(sulfur_audio_playback_create(context, &desc, &stream), SULFUR_STATUS_UNSUPPORTED);
+#endif
 
     test_backend_probe probe = {.connect_result = SULFUR_STATUS_SUCCESS};
     sulfur_audio_backend backend = test_backend(&probe);
@@ -1659,7 +1666,6 @@ static void test_procedural_offline_playback(void **state)
                      SULFUR_STATUS_INVALID_ARGUMENT);
 }
 
-#ifdef __linux__
 static void test_playback_allocation_failure(void **state)
 {
     (void)state;
@@ -1752,7 +1758,6 @@ static void test_context_allocation_failure(void **state)
     assert_int_equal(sulfur_audio_context_create(&context), SULFUR_STATUS_SUCCESS);
     sulfur_audio_context_destroy(context);
 }
-#endif
 
 int main(void)
 {
@@ -1783,11 +1788,9 @@ int main(void)
         cmocka_unit_test(test_resource_sharing),
         cmocka_unit_test(test_resource_source_looping),
         cmocka_unit_test(test_procedural_offline_playback),
-#ifdef __linux__
         cmocka_unit_test(test_playback_allocation_failure),
         cmocka_unit_test(test_device_allocation_failure),
         cmocka_unit_test(test_context_allocation_failure),
-#endif
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

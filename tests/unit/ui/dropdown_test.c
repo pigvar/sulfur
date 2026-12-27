@@ -5,7 +5,7 @@
 
 #include "ui/ui_internal.h"
 
-#include <linux/input-event-codes.h>
+#include "input/input_codes.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>

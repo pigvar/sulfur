@@ -10,11 +10,6 @@ int main(void)
 {
     sulfur_device_context *context = NULL;
     sulfur_status status = sulfur_device_init(&context);
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION ||
-        status == SULFUR_STATUS_NO_PHYSICAL_DEVICES) {
-        puts("SKIP: no Vulkan device available");
-        return 0;
-    }
     if (status != SULFUR_STATUS_SUCCESS) {
         fprintf(stderr, "Discovery failed: %s\n", sulfur_status_string(status));
         return 1;
@@ -211,8 +206,8 @@ int main(void)
         passed = sulfur_device_close(first_device) == SULFUR_STATUS_SUCCESS && passed;
     }
     if (tested == 0U) {
-        puts("SKIP: no suitable transfer-capable device");
-        return 0;
+        puts("FAIL: no suitable transfer-capable device");
+        return 1;
     }
     puts(passed ? "PASS: memory integration test" : "FAIL: memory integration test");
     return passed ? 0 : 1;

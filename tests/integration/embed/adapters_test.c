@@ -23,7 +23,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <threads.h>
-#include <unistd.h>
+
+#include "tests/support/posix.h"
 
 typedef struct fixture {
     sulfur_embed_context *context;
@@ -597,10 +598,11 @@ static void test_artifacts_and_files(void **unused)
     for (size_t i = 0U; i < 2U; ++i) {
         sulfur_embed_context *context = open_context(adapters[i], NULL);
         const char *source = i == 0U ? "file_value = 19\n" : "globalThis.file_value = 19;";
-        char path[] = "/tmp/sulfur-embed-test-XXXXXX";
+        char path[1024];
+        assert_true(temporary_path(path, sizeof(path), "sulfur-embed-test-XXXXXX"));
         int fd = mkstemp(path);
         assert_true(fd >= 0);
-        ssize_t length = write(fd, source, strlen(source));
+        const long long length = write(fd, source, (unsigned)strlen(source));
         close(fd);
         const sulfur_embed_request file = {.operation = SULFUR_EMBED_LOAD_SOURCE_FILE, .as.file.path = path};
         sulfur_status loaded = sulfur_embed_execute(context, &file, NULL);

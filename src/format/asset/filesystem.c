@@ -16,10 +16,12 @@
 
 bool asset_same_version(const struct stat *a, const struct stat *b)
 {
-    if (a->st_dev != b->st_dev || a->st_ino != b->st_ino || a->st_size != b->st_size) return false;
+    if (a->st_size != b->st_size) return false;
 #ifdef _WIN32
+    /* fstat reports no device number, so a descriptor and a path to one file differ in st_dev. */
     return a->st_mtime == b->st_mtime && a->st_ctime == b->st_ctime;
 #else
+    if (a->st_dev != b->st_dev || a->st_ino != b->st_ino) return false;
     return a->st_mtim.tv_sec == b->st_mtim.tv_sec && a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
         a->st_ctim.tv_sec == b->st_ctim.tv_sec && a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
 #endif

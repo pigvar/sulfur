@@ -1,17 +1,36 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include "tests/support/posix.h"
+
 #include <errno.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
+
+#ifdef _WIN32
+#define PATH_MAX 4096
+#define STDOUT_FILENO 1
+#define STDERR_FILENO 2
+#endif
 
 static int case_exit_status(const char *demo, char *const args[], FILE *trace, int trace_fd)
 {
+#ifdef _WIN32
+    fflush(NULL);
+    const int saved = trace != NULL ? _dup(trace_fd) : -1;
+    if (trace != NULL && (saved < 0 || _dup2(_fileno(trace), trace_fd) < 0)) {
+        if (saved >= 0) _close(saved);
+        return -1;
+    }
+    const int result = (int)_spawnv(_P_WAIT, demo, (const char *const *)args);
+    if (saved >= 0) {
+        _dup2(saved, trace_fd);
+        _close(saved);
+    }
+    return result;
+#else
     pid_t child = fork();
     if (child < 0) {
         return -1;
@@ -30,6 +49,7 @@ static int case_exit_status(const char *demo, char *const args[], FILE *trace, i
         }
     }
     return WIFEXITED(result) ? WEXITSTATUS(result) : -1;
+#endif
 }
 
 static bool run_case(const char *demo, char *const args[], int expected, FILE *trace)
@@ -52,10 +72,11 @@ static bool showcase_page_cases(char *demo)
         if (trace == NULL) return false;
         const int result = case_exit_status(demo, args, trace, STDOUT_FILENO);
         char expected[128], line[256];
-        snprintf(expected, sizeof(expected), "Rendered 2 %s frames offscreen\n", graphics_demos[i]);
+        snprintf(expected, sizeof(expected), "Rendered 2 %s frames offscreen", graphics_demos[i]);
         rewind(trace);
         bool matched = false;
         while (fgets(line, sizeof(line), trace) != NULL) {
+            line[strcspn(line, "\r\n")] = '\0';
             if (strcmp(line, expected) == 0) matched = true;
         }
         fclose(trace);
@@ -67,6 +88,7 @@ static bool showcase_page_cases(char *demo)
     return true;
 }
 
+#ifndef _WIN32
 /* Mutter rejects a window geometry committed on a surface that has no buffer. */
 static bool geometry_has_buffers(FILE *trace)
 {
@@ -196,12 +218,15 @@ static bool binds_advertised_pointer(FILE *trace)
     return request[0] == '\0';
 }
 
+#endif
+
 static bool example_path(const char *runfiles, const char *name, char path[PATH_MAX])
 {
     const int length = snprintf(path, PATH_MAX, "%s/_main/%s", runfiles, name);
     return length >= 0 && length < PATH_MAX;
 }
 
+#ifndef _WIN32
 static void print_diagnostics(FILE *trace)
 {
     rewind(trace);
@@ -213,6 +238,8 @@ static void print_diagnostics(FILE *trace)
     }
 }
 
+#endif
+
 static bool window_decoration_cases(char *demo)
 {
     char *help[] = {demo, "--help", NULL};
@@ -222,6 +249,13 @@ static bool window_decoration_cases(char *demo)
         !run_case(demo, invalid_frames, 2, NULL)) {
         return false;
     }
+#ifdef _WIN32
+    char *unsupported[] = {demo, "--demo", "window", "--frames", "2", "--sulfur", NULL};
+    char *borderless[] = {demo, "--demo", "window", "--frames", "2", "--borderless", NULL};
+    char *automatic[] = {demo, "--demo", "window", "--frames", "2", NULL};
+    return run_case(demo, unsupported, 1, NULL) && run_case(demo, borderless, 0, NULL) &&
+        run_case(demo, automatic, 0, NULL);
+#else
     const char *const modes[] = {"--borderless", "--sulfur", "--native", NULL};
     for (size_t i = 0; i < sizeof(modes) / sizeof(*modes); ++i) {
         char *args[] = {demo, "--demo", "window", "--frames", "2", (char *)modes[i], NULL};
@@ -241,8 +275,10 @@ static bool window_decoration_cases(char *demo)
         }
     }
     return true;
+#endif
 }
 
+#ifndef _WIN32
 static bool native_environment(const char *display)
 {
     return display != NULL && *display != '\0' && unsetenv("WAYLAND_SOCKET") == 0 &&
@@ -457,22 +493,28 @@ static int gltf_network(int argc, char **argv, const char *runfiles)
     return 0;
 }
 
+#endif
+
 static int visual_suite(int argc, char **argv, const char *runfiles)
 {
+#ifndef _WIN32
     if (unsetenv("WAYLAND_SOCKET") != 0 || unsetenv("DISPLAY") != 0) {
         return 1;
     }
+#endif
     bool offscreen = true;
     for (int i = 2; i < argc; ++i) {
         if (strcmp(argv[i], "--native") == 0) {
+#ifndef _WIN32
             const char *compositor = getenv("SULFUR_TEST_WAYLAND_DISPLAY");
-            if (compositor == NULL || *compositor == '\0') {
-                puts("Native frame checks skipped. Set SULFUR_TEST_WAYLAND_DISPLAY to an isolated compositor socket.");
-                return 0;
+            if (compositor == NULL) {
+                compositor = getenv("WAYLAND_DISPLAY");
             }
             if (!native_environment(compositor)) {
+                fputs("Native frame checks need a Wayland display.\n", stderr);
                 return 1;
             }
+#endif
             offscreen = false;
             continue;
         }
@@ -480,7 +522,7 @@ static int visual_suite(int argc, char **argv, const char *runfiles)
         if (!example_path(runfiles, argv[i], demo)) {
             return 1;
         }
-        const bool showcase = strcmp(argv[i], "examples/graphics/showcase") == 0;
+        const bool showcase = strcmp(argv[i], "examples/graphics/showcase" EXECUTABLE) == 0;
         if (!offscreen && showcase && !window_decoration_cases(demo)) return 1;
         static const char *const showcase_demos[] = {
             "graphics_demo", "mixed_coordinates", "planetary_frames", "custom_coordinates",
@@ -490,8 +532,8 @@ static int visual_suite(int argc, char **argv, const char *runfiles)
             "balls", "window", "vulkan_interop", "physics_3d", "shader_resources", "particles", "post_processing",
             "charts",
         };
-        const bool images = strcmp(argv[i], "examples/graphics/images") == 0;
-        const bool geometry = strcmp(argv[i], "examples/graphics/geometry") == 0;
+        const bool images = strcmp(argv[i], "examples/graphics/images" EXECUTABLE) == 0;
+        const bool geometry = strcmp(argv[i], "examples/graphics/geometry" EXECUTABLE) == 0;
         static const char *const image_demos[] = {"png", "jpeg", "svg", "webp"};
         static const char *const geometry_demos[] = {
             "primitives",
@@ -513,6 +555,9 @@ static int visual_suite(int argc, char **argv, const char *runfiles)
                 sub_demos != NULL ? (char *)sub_demos[c] : NULL, NULL};
             char *native[] = {demo, "--frames", "2", sub_demos != NULL ? "--demo" : NULL,
                 sub_demos != NULL ? (char *)sub_demos[c] : NULL, NULL};
+#ifdef _WIN32
+            const bool passed = run_case(demo, offscreen ? readback : native, 0, NULL);
+#else
             FILE *trace = offscreen ? NULL : tmpfile();
             bool passed = (offscreen || trace != NULL) &&
                 run_case(demo, offscreen ? readback : native, 0, trace) &&
@@ -527,6 +572,7 @@ static int visual_suite(int argc, char **argv, const char *runfiles)
                 }
                 fclose(trace);
             }
+#endif
             if (!passed) {
                 fprintf(stderr, "%s%s%s failed in %s mode.\n", argv[i],
                     sub_demos != NULL ? " --demo " : "",
@@ -548,12 +594,14 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "--visual-suite") == 0) {
         return visual_suite(argc, argv, runfiles);
     }
+#ifndef _WIN32
     if (strcmp(argv[1], "--x3d-network") == 0) {
         return x3d_network(argc, argv, runfiles);
     }
     if (strcmp(argv[1], "--gltf-network") == 0) {
         return gltf_network(argc, argv, runfiles);
     }
+#endif
     char demo[PATH_MAX];
     if (argc != 2 || !example_path(runfiles, argv[1], demo)) {
         return 1;

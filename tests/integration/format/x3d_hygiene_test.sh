@@ -2,6 +2,15 @@
 set -euo pipefail
 
 source=$(realpath "${BASH_SOURCE[0]}")
+if [[ "$OSTYPE" == msys* ]]; then
+    PATH="$PATH:/mingw64/bin"
+    source=$(sed -n "s|^$TEST_WORKSPACE/${BASH_SOURCE[0]} ||p" "$TEST_SRCDIR/MANIFEST")
+    source=$(cygpath -u "$source")
+fi
+if ! command -v git >/dev/null; then
+    echo 'X3D gallery hygiene check requires Git.' >&2
+    exit 1
+fi
 if ! repository=$(git -C "$(dirname "$source")" rev-parse --show-toplevel 2>/dev/null); then
     echo 'X3D gallery hygiene check requires a Git checkout.'
     exit 0

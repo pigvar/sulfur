@@ -11,6 +11,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <threads.h>
 #include <time.h>
 
 typedef struct fixture {
@@ -381,7 +382,7 @@ static void test_explicit_repeat(void **state)
     assert_int_equal(sulfur_ui_handle_input(ui, &moved, &handled), SULFUR_STATUS_SUCCESS);
     assert_int_equal(sulfur_ui_handle_input(ui, &pressed, &handled), SULFUR_STATUS_SUCCESS);
     const struct timespec delay = {.tv_nsec = 10000000L};
-    (void)nanosleep(&delay, NULL);
+    (void)thrd_sleep(&delay, NULL);
     assert_int_equal(sulfur_event_loop_poll(loop), SULFUR_STATUS_SUCCESS);
     assert_int_equal(sulfur_event_dispatch(events, 0U, NULL), SULFUR_STATUS_SUCCESS);
     assert_true(count_kind(&observed, SULFUR_UI_ACTIVATED) >= 1U);

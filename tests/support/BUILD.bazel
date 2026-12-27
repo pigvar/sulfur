@@ -1,0 +1,8 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+cc_library(
+    name = "posix",
+    testonly = True,
+    hdrs = ["posix.h"],
+    visibility = ["//benchmarks:__pkg__", "//tests:__subpackages__"],
+)

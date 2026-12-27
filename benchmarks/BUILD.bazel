@@ -251,11 +251,11 @@ cc_library(
     hdrs = ["raw_vulkan.h"],
     copts = _COMMON_COPTS,
     deps = [
+        "//:sulfur_platform",
         "//tools/dependencies/vulkan:headers",
         "//tools/dependencies/vulkan:loader",
     ],
     visibility = ["//visibility:private"],
-    target_compatible_with = ["@platforms//os:linux"],
 )
 
 cc_library(
@@ -303,22 +303,28 @@ cc_library(
         "sulfur_compute_helper.h",
     ],
     copts = _COMMON_COPTS,
-    linkopts = ["-lm", "-lpthread"],
+    linkopts = select({
+        "@platforms//os:windows": ["advapi32.lib"],
+        "//conditions:default": ["-lm", "-lpthread"],
+    }),
     deps = [
         ":raw_vulkan_runner",
+        "//:sulfur_platform",
         "//:sulfur",
         "//:sulfur_animation",
         "//:sulfur_scene",
     ],
     visibility = ["//visibility:private"],
-    target_compatible_with = ["@platforms//os:linux"],
 )
 
 cc_binary(
     name = "benchmark",
     srcs = ["main.c"],
     copts = _COMMON_COPTS,
-    linkopts = ["-lm", "-lpthread"],
+    linkopts = select({
+        "@platforms//os:windows": [],
+        "//conditions:default": ["-lm", "-lpthread"],
+    }),
     deps = [":benchmark_core"],
 )
 
@@ -326,9 +332,13 @@ cc_test(
     name = "benchmark_test",
     srcs = ["benchmark_test.c"],
     copts = _COMMON_COPTS,
-    linkopts = ["-lm", "-lpthread"],
+    linkopts = select({
+        "@platforms//os:windows": [],
+        "//conditions:default": ["-lm", "-lpthread"],
+    }),
     deps = [
         ":benchmark_core",
+        "//tests/support:posix",
         "@cmocka",
     ],
 )

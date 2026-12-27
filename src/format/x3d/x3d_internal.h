@@ -754,6 +754,7 @@ struct sulfur_x3d_runtime {
     struct x3d_runtime_node *nodes;
     struct x3d_motion_state *motions;
     size_t motion_edit_bytes;
+    bool blend_motions;
     sulfur_x3d_route_trace *trace;
     struct x3d_runtime_route *routes;
     uint32_t *timer_nodes;

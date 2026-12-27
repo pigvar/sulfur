@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <sulfur/audio/hrtf.h>
 
 #include <math.h>
@@ -10,9 +12,11 @@
 
 #include <cmocka.h>
 
-#ifdef __linux__
+#include "tests/support/posix.h"
+
 static unsigned calloc_failure_countdown;
 
+WRAP_CALLOC
 void *__real_calloc(size_t count, size_t size);
 void *__wrap_calloc(size_t count, size_t size)
 {
@@ -21,7 +25,6 @@ void *__wrap_calloc(size_t count, size_t size)
     }
     return __real_calloc(count, size);
 }
-#endif
 
 enum { RESPONSE_FRAMES = 256 };
 
@@ -208,14 +211,12 @@ static void test_measured_set(void **state)
     assert_int_equal(sulfur_audio_hrtf_create(&desc, &hrtf), SULFUR_STATUS_INVALID_ARGUMENT);
     left[5] = 0.0f;
     assert_int_equal(sulfur_audio_hrtf_create(&desc, NULL), SULFUR_STATUS_INVALID_ARGUMENT);
-#ifdef __linux__
     for (unsigned failure = 1U; failure <= 7U; failure++) {
         calloc_failure_countdown = failure;
         assert_int_equal(sulfur_audio_hrtf_create(&desc, &hrtf), SULFUR_STATUS_ALLOCATION_FAILED);
         assert_null(hrtf);
     }
     calloc_failure_countdown = 0U;
-#endif
     sulfur_audio_hrtf_information info;
     assert_int_equal(sulfur_audio_hrtf_get_information(NULL, &info), SULFUR_STATUS_INVALID_ARGUMENT);
     sulfur_audio_hrtf_destroy(NULL);

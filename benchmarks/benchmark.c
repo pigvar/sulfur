@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "benchmarks/benchmark.h"
+#include "platform/platform_internal.h"
 
 #include "benchmarks/raw_vulkan.h"
 
@@ -10,12 +11,14 @@
 #include <string.h>
 #include <sulfur/device.h>
 #include <time.h>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 double bench_now_seconds(void)
 {
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    (void)sulfur_monotonic_time(&ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1.0e-9;
 }
 
@@ -104,7 +107,11 @@ const char *bench_sort_algo_name(bench_sort_algo a)
 
 static uint32_t default_thread_count(void)
 {
+#ifdef _WIN32
+    const long n = (long)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+#else
     const long n = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
     return (n > 0 && n <= 1024) ? (uint32_t)n : 1U;
 }
 
@@ -869,6 +876,14 @@ static void print_list(void)
 static void read_cpu_model(char *out, size_t out_size)
 {
     snprintf(out, out_size, "Unknown CPU");
+#ifdef _WIN32
+    char name[256];
+    DWORD size = sizeof(name);
+    if (RegGetValueA(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+        "ProcessorNameString", RRF_RT_REG_SZ, NULL, name, &size) == ERROR_SUCCESS) {
+        snprintf(out, out_size, "%s", name);
+    }
+#else
     FILE *fp = fopen("/proc/cpuinfo", "r");
     if (fp == NULL) {
         return;
@@ -896,6 +911,7 @@ static void read_cpu_model(char *out, size_t out_size)
         }
     }
     fclose(fp);
+#endif
 }
 
 static const char *compiler_string(void)

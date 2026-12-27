@@ -8,6 +8,7 @@
 #include "graphics/custom_post_vert_spirv.h"
 #include "compute/compute_internal.h"
 #include "graphics/draw_vert_spirv.h"
+#include "graphics/primitive_vert_spirv.h"
 #include "graphics/draw_frag_spirv.h"
 #include "graphics/geometry_vert_spirv.h"
 #include "graphics/geometry_frag_spirv.h"
@@ -23,6 +24,8 @@
 #include "graphics/material_traditional_frag_spirv.h"
 #include "graphics/material_lighting_vert_spirv.h"
 #include "graphics/material_lighting_frag_spirv.h"
+#include "graphics/material_traditional_basic_frag_spirv.h"
+#include "graphics/material_lighting_basic_frag_spirv.h"
 #include "graphics/material_shadow_vert_spirv.h"
 #include "graphics/material_shadow_opaque_vert_spirv.h"
 #include "graphics/material_shadow_frag_spirv.h"
@@ -3055,8 +3058,8 @@ static sulfur_status graphics_make_pipeline(sulfur_graphics_target *target)
         }
     }
     const VkPushConstantRange push_range = {
-        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-        .size = 8U * sizeof(uint32_t),
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+        .size = 6U * sizeof(uint32_t),
     };
     const VkPipelineLayoutCreateInfo layout_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
@@ -3071,8 +3074,8 @@ static sulfur_status graphics_make_pipeline(sulfur_graphics_target *target)
     }
     const VkShaderModuleCreateInfo vertex_info = {
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = sizeof(sulfur_graphics_vert_spirv),
-        .pCode = (const uint32_t *)sulfur_graphics_vert_spirv,
+        .codeSize = sizeof(sulfur_graphics_primitive_vert_spirv),
+        .pCode = (const uint32_t *)sulfur_graphics_primitive_vert_spirv,
     };
     const VkShaderModuleCreateInfo fragment_info = {
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
@@ -3435,6 +3438,8 @@ static sulfur_status graphics_make_geometry_pipelines(sulfur_graphics_target *ta
                        kind == SULFUR_GRAPHICS_PIPELINE_ENVIRONMENT_PBR_PACKED;
     bool traditional = environment || kind == SULFUR_GRAPHICS_PIPELINE_MATERIAL_TRADITIONAL ||
                        kind == SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING ||
+                       kind == SULFUR_GRAPHICS_PIPELINE_MATERIAL_TRADITIONAL_BASIC ||
+                       kind == SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING_BASIC ||
                        kind == SULFUR_GRAPHICS_PIPELINE_PBR_TEXTURE_LAYERS ||
                        kind == SULFUR_GRAPHICS_PIPELINE_PBR_OPTICAL_MAPS ||
                        kind == SULFUR_GRAPHICS_PIPELINE_PBR_OPTICAL_COMPACT ||
@@ -3512,6 +3517,14 @@ static sulfur_status graphics_make_geometry_pipelines(sulfur_graphics_target *ta
         [SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING] = {
             sulfur_graphics_material_lighting_vert_spirv, sizeof(sulfur_graphics_material_lighting_vert_spirv),
             sulfur_graphics_material_lighting_frag_spirv, sizeof(sulfur_graphics_material_lighting_frag_spirv),
+        },
+        [SULFUR_GRAPHICS_PIPELINE_MATERIAL_TRADITIONAL_BASIC] = {
+            sulfur_graphics_material_traditional_vert_spirv, sizeof(sulfur_graphics_material_traditional_vert_spirv),
+            sulfur_graphics_material_traditional_basic_frag_spirv, sizeof(sulfur_graphics_material_traditional_basic_frag_spirv),
+        },
+        [SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING_BASIC] = {
+            sulfur_graphics_material_lighting_vert_spirv, sizeof(sulfur_graphics_material_lighting_vert_spirv),
+            sulfur_graphics_material_lighting_basic_frag_spirv, sizeof(sulfur_graphics_material_lighting_basic_frag_spirv),
         },
         [SULFUR_GRAPHICS_PIPELINE_ENVIRONMENT_TRADITIONAL] = {
             sulfur_graphics_material_traditional_vert_spirv, sizeof(sulfur_graphics_material_traditional_vert_spirv),
@@ -4703,7 +4716,7 @@ sulfur_status sulfur_graphics_target_create(sulfur_graphics_context *context,
     VkDevice device = context->device->logical;
     const VkDescriptorSetLayoutBinding bindings[3] = {
         {.binding = 0U, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-         .descriptorCount = 1U, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
+         .descriptorCount = 1U, .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT},
         {.binding = 1U, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
          .descriptorCount = 1U, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
         {.binding = 2U, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -5241,7 +5254,7 @@ static sulfur_status graphics_offscreen_target_create(
     created->budget = budget;
     const VkDescriptorSetLayoutBinding bindings[3] = {
         {.binding = 0U, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-         .descriptorCount = 1U, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
+         .descriptorCount = 1U, .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT},
         {.binding = 1U, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
          .descriptorCount = 1U, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
         {.binding = 2U, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -9883,6 +9896,16 @@ static sulfur_status graphics_draw_material_range(sulfur_graphics_target *target
         {{opacity.transform ? opacity.scale.x : 1.f, opacity.transform ? opacity.scale.y : 1.f,
           opacity.transform ? opacity.offset.x : 0.f, opacity.transform ? opacity.offset.y : 0.f}},
     };
+    bool basic_material = presence == 0U && !extra_sampling && tangent_offset == 0.f && shadows == NULL && environment == NULL;
+    for (size_t i = 0U; i < light_count; ++i) {
+        basic_material &= lights[i].type != SULFUR_GRAPHICS_LIGHT_AREA;
+    }
+    if (pbr != NULL) {
+        const sulfur_pbr_layers *layers = &pbr->layers;
+        basic_material &= !transmission && layers->clearcoat == 0.f && layers->anisotropy == 0.f &&
+            layers->sheen_color.x == 0.f && layers->sheen_color.y == 0.f && layers->sheen_color.z == 0.f &&
+            layers->optics.iridescence == 0.f && layers->optics.diffuse_transmission == 0.f;
+    }
     size_t aux_start = target->aux_count;
     sulfur_status status = SULFUR_STATUS_SUCCESS;
     for (size_t i = 0U; i < sizeof(values) / sizeof(values[0]) && status == SULFUR_STATUS_SUCCESS; ++i) {
@@ -10179,6 +10202,7 @@ static sulfur_status graphics_draw_material_range(sulfur_graphics_target *target
     memcpy(draw->material_samplers, material_samplers, sizeof(material_samplers));
     draw->material_layout = material_layout;
     draw->transmission = transmission;
+    draw->basic_material = basic_material;
     draw->blended_material = material->coverage == SULFUR_GRAPHICS_COVERAGE_BLENDED;
     draw->environment_background = background_rays != NULL;
     draw->material_data_maps = data_maps;
@@ -10212,7 +10236,7 @@ sulfur_status graphics_apply_soft_fade(sulfur_graphics_target *target, size_t fi
         const struct sulfur_graphics_draw *draw = &target->draws[i];
         if (!draw->use_material || draw->transmission || draw->shadow_depth || target->shadow_atlas) {
             status = SULFUR_STATUS_UNSUPPORTED;
-        } else if (!target->depth_copyable) {
+        } else if (target->depth_image != VK_NULL_HANDLE && !target->depth_copyable) {
             status = SULFUR_STATUS_UNSUPPORTED;
         }
     }
@@ -11226,10 +11250,10 @@ static void graphics_record_primitives(sulfur_graphics_target *target,
                             target->pipeline_layout, 0U, 1U, &target->descriptor_set,
                             0U, NULL);
     const struct {
-        uint32_t start, count, encoding, padding[2];
+        uint32_t encoding, padding[2];
         float scale, center[2];
     } push = {
-        .start = start, .count = end - start, .encoding = srgb,
+        .encoding = srgb,
         .padding = {target->transmission_padding[0], target->transmission_padding[1]},
         .scale = target->transmission_projection_scale > 0.f ? target->transmission_projection_scale : 1.f,
         .center = {
@@ -11238,8 +11262,8 @@ static void graphics_record_primitives(sulfur_graphics_target *target,
         },
     };
     vkCmdPushConstants(target->command_buffer, target->pipeline_layout,
-                       VK_SHADER_STAGE_FRAGMENT_BIT, 0U, sizeof(push), &push);
-    vkCmdDraw(target->command_buffer, 3U, 1U, 0U, 0U);
+                       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0U, sizeof(push), &push);
+    vkCmdDraw(target->command_buffer, 6U * (end - start), 1U, 6U * start, 0U);
 }
 
 static enum sulfur_graphics_geometry_pipeline geometry_pipeline(const struct sulfur_graphics_draw *draw)
@@ -11271,12 +11295,14 @@ static enum sulfur_graphics_geometry_pipeline geometry_pipeline(const struct sul
             SULFUR_GRAPHICS_PIPELINE_ENVIRONMENT_TRADITIONAL;
     }
     if (draw->material_shading == SULFUR_GRAPHICS_SHADING_PBR) {
-        return SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING;
+        return draw->basic_material ? SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING_BASIC :
+            SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING;
     }
     if (draw->use_material) {
         return draw->material_shading == SULFUR_GRAPHICS_SHADING_TRADITIONAL ||
             draw->material_shading == SULFUR_GRAPHICS_SHADING_LAMBERT
-            ? SULFUR_GRAPHICS_PIPELINE_MATERIAL_TRADITIONAL : SULFUR_GRAPHICS_PIPELINE_MATERIAL_UNLIT;
+            ? (draw->basic_material ? SULFUR_GRAPHICS_PIPELINE_MATERIAL_TRADITIONAL_BASIC :
+                SULFUR_GRAPHICS_PIPELINE_MATERIAL_TRADITIONAL) : SULFUR_GRAPHICS_PIPELINE_MATERIAL_UNLIT;
     }
     if (draw->visualize_normals) {
         return SULFUR_GRAPHICS_PIPELINE_NORMAL;
@@ -13435,7 +13461,7 @@ sulfur_status sulfur_graphics_target_set_post_process(sulfur_graphics_target *ta
         grading_lut->height < 2U || grading_lut->height > 256U)) {
         return SULFUR_STATUS_INVALID_RANGE;
     }
-    if (settings.ambient_occlusion.enabled) {
+    if (settings.ambient_occlusion.enabled && target->depth_image != VK_NULL_HANDLE) {
         VkFormatProperties properties;
         vkGetPhysicalDeviceFormatProperties(target->context->device->physical, target->depth_format, &properties);
         if (!target->depth_copyable || (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) == 0U) {

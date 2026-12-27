@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <sulfur/audio/binaural.h>
 #include <sulfur/audio/post.h>
 
@@ -11,9 +13,11 @@
 
 #include <cmocka.h>
 
-#ifdef __linux__
+#include "tests/support/posix.h"
+
 static unsigned calloc_failure_countdown;
 
+WRAP_CALLOC
 void *__real_calloc(size_t count, size_t size);
 void *__wrap_calloc(size_t count, size_t size)
 {
@@ -22,7 +26,6 @@ void *__wrap_calloc(size_t count, size_t size)
     }
     return __real_calloc(count, size);
 }
-#endif
 
 enum {
     SAMPLE_RATE = 48000,
@@ -145,13 +148,11 @@ static void test_loudness_meter(void **state)
     assert_int_equal(sulfur_audio_loudness_meter_get(meter, NULL), SULFUR_STATUS_INVALID_ARGUMENT);
     sulfur_audio_loudness_meter_destroy(meter);
     assert_int_equal(sulfur_audio_loudness_meter_create(&stereo, 100U, &meter), SULFUR_STATUS_INVALID_ARGUMENT);
-#ifdef __linux__
     calloc_failure_countdown = 2U;
     assert_int_equal(sulfur_audio_loudness_meter_create(&stereo, SAMPLE_RATE, &meter),
                      SULFUR_STATUS_ALLOCATION_FAILED);
     calloc_failure_countdown = 0U;
     assert_null(meter);
-#endif
 
     float gain = 0.0f;
     assert_int_equal(sulfur_audio_loudness_normalization_gain(-18.0, -23.0, INFINITY, &gain), SULFUR_STATUS_SUCCESS);
@@ -239,7 +240,6 @@ static void test_limiter(void **state)
     invalid.release_seconds = -1.0;
     assert_int_equal(sulfur_audio_limiter_create(&invalid, 2U, SAMPLE_RATE, &limiter), SULFUR_STATUS_INVALID_ARGUMENT);
     assert_int_equal(sulfur_audio_limiter_create(&desc, 0U, SAMPLE_RATE, &limiter), SULFUR_STATUS_INVALID_ARGUMENT);
-#ifdef __linux__
     for (unsigned failure = 1U; failure <= 5U; failure++) {
         calloc_failure_countdown = failure;
         assert_int_equal(sulfur_audio_limiter_create(&desc, 2U, SAMPLE_RATE, &limiter),
@@ -247,7 +247,6 @@ static void test_limiter(void **state)
         assert_null(limiter);
     }
     calloc_failure_countdown = 0U;
-#endif
 }
 
 static sulfur_audio_sound *steady_sound(float level)
