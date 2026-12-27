@@ -177,7 +177,6 @@ static sulfur_status invoke(sulfur_embed_sandbox_broker *broker, const sulfur_em
             return SULFUR_STATUS_INVALID_ARGUMENT;
         }
     }
-    *diagnostic = (sulfur_embed_diagnostic){0};
     const sulfur_status status = binding.call(NULL, NULL, args->as.array.items, count, result,
         diagnostic, binding.user);
     const bool valid = binding.result == SULFUR_EMBED_SANDBOX_ANY_VALUE ?
@@ -195,7 +194,7 @@ static void drop_pending(sulfur_embed_sandbox_broker *broker)
 
 /* A result larger than the reply buffer is kept with a copy of its request and reported as INVALID_RANGE with the
  * size it needs. The sandbox then repeats the same request with a buffer of that size, and the kept result is
- * encoded without calling the binding again. */
+ * encoded without calling the binding again. A failure carries a diagnostic, a message alone, or no payload. */
 sulfur_status sulfur_embed_sandbox_broker_handle(const void *request, size_t request_size, void *reply,
     size_t capacity, size_t *reply_size, void *user)
 {
@@ -235,18 +234,24 @@ sulfur_status sulfur_embed_sandbox_broker_handle(const void *request, size_t req
             broker->pending_result = result;
             result = (sulfur_embed_value){0};
         }
-    } else if (diagnostic.kind != SULFUR_EMBED_ERROR_NONE || diagnostic.message[0] != '\0' ||
-        diagnostic.detail[0] != '\0') {
-        const sulfur_embed_value fields[] = {
-            {.kind = SULFUR_EMBED_U64, .as.u64 = (uint64_t)diagnostic.kind},
-            {.kind = SULFUR_EMBED_I64, .as.i64 = diagnostic.native_code},
-            {.kind = SULFUR_EMBED_STRING,
-                .as.string = {diagnostic.message, strnlen(diagnostic.message, sizeof(diagnostic.message))}},
-            {.kind = SULFUR_EMBED_STRING,
-                .as.string = {diagnostic.detail, strnlen(diagnostic.detail, sizeof(diagnostic.detail))}},
-        };
-        const sulfur_embed_value encoded = {.kind = SULFUR_EMBED_ARRAY, .as.array = {fields, 4}};
-        if (embed_sandbox_encode_packet(&encoded, &limits, reply, capacity, reply_size) != SULFUR_STATUS_SUCCESS) {
+    } else {
+        const sulfur_embed_value message = {.kind = SULFUR_EMBED_STRING,
+            .as.string = {diagnostic.message, strnlen(diagnostic.message, sizeof(diagnostic.message) - 1)}};
+        if (diagnostic.kind != SULFUR_EMBED_ERROR_NONE || diagnostic.native_code != 0 || diagnostic.detail[0] != '\0') {
+            const sulfur_embed_value fields[] = {
+                {.kind = SULFUR_EMBED_U64, .as.u64 = diagnostic.kind},
+                {.kind = SULFUR_EMBED_I64, .as.i64 = diagnostic.native_code},
+                message,
+                {.kind = SULFUR_EMBED_STRING,
+                    .as.string = {diagnostic.detail, strnlen(diagnostic.detail, sizeof(diagnostic.detail) - 1)}},
+            };
+            const sulfur_embed_value encoded = {.kind = SULFUR_EMBED_ARRAY, .as.array = {fields, 4}};
+            if (embed_sandbox_encode_packet(&encoded, &limits, reply, capacity, reply_size) != SULFUR_STATUS_SUCCESS) {
+                *reply_size = 0;
+            }
+        }
+        if (*reply_size == 0 && message.as.string.size != 0 &&
+            embed_sandbox_encode_packet(&message, &limits, reply, capacity, reply_size) != SULFUR_STATUS_SUCCESS) {
             *reply_size = 0;
         }
     }

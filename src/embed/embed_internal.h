@@ -9,6 +9,9 @@ sulfur_status embed_sandbox_encode_packet(const sulfur_embed_value *value, const
     void *data, size_t capacity, size_t *size);
 sulfur_status embed_sandbox_decode_packet(const void *data, size_t size, const sulfur_embed_value_limits *limits,
     sulfur_embed_value *value);
+/* Describes a failed broker call with the message in its reply, or with the status when the reply holds none. */
+void embed_sandbox_call_failed(const char *name, sulfur_status status, const void *reply, size_t size,
+    const sulfur_embed_value_limits *limits, sulfur_embed_diagnostic *diagnostic);
 typedef sulfur_status (*embed_encode_callable)(const sulfur_embed_value *value, const void **data, size_t *size, void *user);
 typedef sulfur_status (*embed_decode_callable)(const void *data, size_t size, sulfur_embed_value *value, void *user);
 sulfur_status embed_value_encode(const sulfur_embed_value *value, const sulfur_embed_value_limits *limits,
@@ -17,13 +20,12 @@ sulfur_status embed_value_decode(const void *data, size_t size, const sulfur_emb
     sulfur_embed_value *value, embed_decode_callable callable, void *user);
 struct sulfur_sandbox;
 struct sulfur_sandbox_worker;
+sulfur_status embed_sandbox_worker_call(struct sulfur_sandbox_worker *worker, const char *name,
+    const sulfur_embed_value *arguments, size_t count, sulfur_embed_value *result, sulfur_embed_diagnostic *diagnostic);
 /* Defined by the sandbox worker transport; see src/sandbox/transport.h. */
 void *sandbox_worker_reply(struct sulfur_sandbox_worker *worker, size_t size);
 sulfur_status embed_sandbox_submit_packet(struct sulfur_sandbox *sandbox, const sulfur_embed_value *request,
     embed_encode_callable callable, void *user);
-sulfur_status embed_sandbox_worker_call(struct sulfur_sandbox_worker *worker, const char *name,
-    const sulfur_embed_value *arguments, size_t count, sulfur_embed_value *result,
-    sulfur_embed_diagnostic *diagnostic);
 
 #include <threads.h>
 

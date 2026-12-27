@@ -609,6 +609,23 @@ static sulfur_status from_java_value(java_state *state, jobject raw, size_t dept
     return status;
 }
 
+/* ThrowNew expects modified UTF-8, so the exception is built from a decoded string. */
+static void throw_message(java_state *state, jclass type, const char *message)
+{
+    JNIEnv *jni = state->jni;
+    jmethodID create = (*jni)->GetMethodID(jni, type, "<init>", "(Ljava/lang/String;)V");
+    jstring text = create != NULL ? to_string(state, message, strlen(message)) : NULL;
+    jobject exception = text != NULL ? (*jni)->NewObject(jni, type, create, text) : NULL;
+    if (exception != NULL) {
+        (*jni)->Throw(jni, exception);
+        (*jni)->DeleteLocalRef(jni, exception);
+    } else {
+        (*jni)->ExceptionClear(jni);
+        (*jni)->ThrowNew(jni, type, "Sulfur binding failed");
+    }
+    (*jni)->DeleteLocalRef(jni, text);
+}
+
 static jobject JNICALL invoke_binding(JNIEnv *jni, jclass bridge, jstring name, jobjectArray args)
 {
     (void)bridge;
@@ -624,6 +641,7 @@ static jobject JNICALL invoke_binding(JNIEnv *jni, jclass bridge, jstring name, 
         binding = binding->next;
     }
     jobject returned = NULL;
+    sulfur_embed_diagnostic diagnostic = {0};
     if (binding != NULL) {
         sulfur_embed_value_budget budget = argument_budget(state);
         status = from_java(state, args, 0, &budget, &arguments);
@@ -631,7 +649,6 @@ static jobject JNICALL invoke_binding(JNIEnv *jni, jclass bridge, jstring name, 
             status = SULFUR_STATUS_INVALID_PROGRAM;
         }
         if (status == SULFUR_STATUS_SUCCESS) {
-            sulfur_embed_diagnostic diagnostic = {0};
             status = binding->call(state->context, NULL, arguments.as.array.items, arguments.as.array.count,
                 &result, &diagnostic, binding->user);
         }
@@ -648,7 +665,8 @@ static jobject JNICALL invoke_binding(JNIEnv *jni, jclass bridge, jstring name, 
     if (status != SULFUR_STATUS_SUCCESS && !(*jni)->ExceptionCheck(jni)) {
         jclass exception = (*jni)->FindClass(jni, "java/lang/SecurityException");
         if (exception != NULL) {
-            (*jni)->ThrowNew(jni, exception, "Sulfur binding denied or invalid");
+            throw_message(state, exception,
+                diagnostic.message[0] != '\0' ? diagnostic.message : "Sulfur binding denied or invalid");
             (*jni)->DeleteLocalRef(jni, exception);
         }
     }

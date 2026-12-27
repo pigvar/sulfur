@@ -174,18 +174,7 @@ static sulfur_status broker_call(sulfur_embed_context *context, void *object, co
     (void)context;
     (void)object;
     const script_name *endpoint = user;
-    const sulfur_status status = embed_sandbox_worker_call(endpoint->state->active, endpoint->name,
-        args, count, result, diagnostic);
-    if (status != SULFUR_STATUS_SUCCESS) {
-        if (diagnostic->kind == SULFUR_EMBED_ERROR_NONE) {
-            diagnostic->kind = status == SULFUR_STATUS_UNSUPPORTED ? SULFUR_EMBED_ERROR_POLICY : SULFUR_EMBED_ERROR_RUNTIME;
-        }
-        if (diagnostic->message[0] == '\0') {
-            snprintf(diagnostic->message, sizeof(diagnostic->message), "Broker call failed for %s (%s)",
-                endpoint->name, sulfur_status_string(status));
-        }
-    }
-    return status;
+    return embed_sandbox_worker_call(endpoint->state->active, endpoint->name, args, count, result, diagnostic);
 }
 
 static sulfur_status export_binding(script_worker *state, const sulfur_embed_value *fields, bool typed)

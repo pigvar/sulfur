@@ -37,6 +37,8 @@ bool sandbox_budget_phase(sandbox_budget *budget, sulfur_sandbox_state state, ui
 int sandbox_budget_submit(sandbox_budget *budget, int socket, const sandbox_packet *packet);
 int sandbox_budget_receive(sandbox_budget *budget, int socket, sandbox_packet *packet);
 bool sandbox_budget_charge(sandbox_budget *budget, sulfur_sandbox_failure failure, uint64_t amount);
+/* Charges output that can be left out only if half of each bucket's burst remains, and charges nothing otherwise. */
+bool sandbox_budget_charge_optional(sandbox_budget *budget, uint64_t amount);
 sulfur_sandbox_diagnostic sandbox_budget_status(sandbox_budget *budget, uint64_t *cpu);
 sulfur_sandbox_diagnostic sandbox_budget_stop(sandbox_budget *budget);
 void sandbox_budget_destroy(sandbox_budget *budget);

@@ -3,6 +3,7 @@
 #include "embed_internal.h"
 #include "src/sandbox/transport.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -78,42 +79,78 @@ sulfur_status sulfur_embed_sandbox_take_reply(sulfur_sandbox *sandbox, sulfur_st
     return embed_sandbox_decode_packet(reply.data, reply.size, &limits, value);
 }
 
-static void decode_diagnostic(const void *data, size_t size, const sulfur_embed_value_limits *limits,
-    sulfur_embed_diagnostic *diagnostic)
+static size_t utf8_length(const unsigned char *text, size_t size)
 {
-    sulfur_embed_value decoded = {0};
-    if (embed_sandbox_decode_packet(data, size, limits, &decoded) == SULFUR_STATUS_SUCCESS &&
-        decoded.kind == SULFUR_EMBED_ARRAY && decoded.as.array.count == 4) {
-        const sulfur_embed_value *fields = decoded.as.array.items;
-        if (fields[0].kind == SULFUR_EMBED_U64 && fields[1].kind == SULFUR_EMBED_I64 &&
-            fields[2].kind == SULFUR_EMBED_STRING && fields[3].kind == SULFUR_EMBED_STRING) {
-            diagnostic->kind = (sulfur_embed_error_kind)fields[0].as.u64;
-            diagnostic->native_code = fields[1].as.i64;
-            const size_t msg_len = fields[2].as.string.size < sizeof(diagnostic->message) - 1 ?
-                fields[2].as.string.size : sizeof(diagnostic->message) - 1;
-            const size_t det_len = fields[3].as.string.size < sizeof(diagnostic->detail) - 1 ?
-                fields[3].as.string.size : sizeof(diagnostic->detail) - 1;
-            if (msg_len != 0) {
-                memcpy(diagnostic->message, fields[2].as.string.data, msg_len);
-            }
-            diagnostic->message[msg_len] = '\0';
-            if (det_len != 0) {
-                memcpy(diagnostic->detail, fields[3].as.string.data, det_len);
-            }
-            diagnostic->detail[det_len] = '\0';
+    const unsigned char lead = text[0];
+    if (lead < 0x80) return 1;
+    const size_t length = lead >= 0xc2 && lead <= 0xdf ? 2 : (lead & 0xf0) == 0xe0 ? 3 :
+        lead >= 0xf0 && lead <= 0xf4 ? 4 : 0;
+    if (length == 0 || length > size) return 0;
+    for (size_t i = 1; i < length; ++i) {
+        if ((text[i] & 0xc0) != 0x80) return 0;
+    }
+    /* Overlong forms, surrogates and values past U+10FFFF. */
+    return (lead == 0xe0 && text[1] < 0xa0) || (lead == 0xed && text[1] > 0x9f) ||
+        (lead == 0xf0 && text[1] < 0x90) || (lead == 0xf4 && text[1] > 0x8f) ? 0 : length;
+}
+
+static bool diagnostic_text(const sulfur_embed_value *value, size_t capacity)
+{
+    return value->kind == SULFUR_EMBED_STRING && value->as.string.size < capacity &&
+        (value->as.string.size == 0 || memchr(value->as.string.data, '\0', value->as.string.size) == NULL);
+}
+
+static void copy_diagnostic_text(char *destination, const sulfur_embed_value *value)
+{
+    /* A message cut at the diagnostic's size can end inside a character, which Python refuses to raise. */
+    const unsigned char *text = (const unsigned char *)value->as.string.data;
+    for (size_t i = 0; i < value->as.string.size;) {
+        const size_t length = utf8_length(text + i, value->as.string.size - i);
+        if (length == 0) {
+            destination[i++] = '?';
+        } else {
+            memcpy(destination + i, text + i, length);
+            i += length;
         }
     }
-    sulfur_embed_value_release(&decoded);
+    destination[value->as.string.size] = '\0';
+}
+
+void embed_sandbox_call_failed(const char *name, sulfur_status status, const void *reply, size_t size,
+    const sulfur_embed_value_limits *limits, sulfur_embed_diagnostic *diagnostic)
+{
+    *diagnostic = (sulfur_embed_diagnostic){0};
+    sulfur_embed_value value = {0};
+    if (reply != NULL && size != 0 &&
+        embed_sandbox_decode_packet(reply, size, limits, &value) == SULFUR_STATUS_SUCCESS) {
+        if (diagnostic_text(&value, sizeof(diagnostic->message))) {
+            copy_diagnostic_text(diagnostic->message, &value);
+        } else if (value.kind == SULFUR_EMBED_ARRAY && value.as.array.count == 4) {
+            const sulfur_embed_value *fields = value.as.array.items;
+            if (fields[0].kind == SULFUR_EMBED_U64 && fields[0].as.u64 <= SULFUR_EMBED_ERROR_POLICY &&
+                fields[1].kind == SULFUR_EMBED_I64 && diagnostic_text(&fields[2], sizeof(diagnostic->message)) &&
+                diagnostic_text(&fields[3], sizeof(diagnostic->detail))) {
+                diagnostic->kind = (sulfur_embed_error_kind)fields[0].as.u64;
+                diagnostic->native_code = fields[1].as.i64;
+                copy_diagnostic_text(diagnostic->message, &fields[2]);
+                copy_diagnostic_text(diagnostic->detail, &fields[3]);
+            }
+        }
+    }
+    sulfur_embed_value_release(&value);
+    if (diagnostic->kind == SULFUR_EMBED_ERROR_NONE) {
+        diagnostic->kind = status == SULFUR_STATUS_UNSUPPORTED ? SULFUR_EMBED_ERROR_POLICY : SULFUR_EMBED_ERROR_RUNTIME;
+    }
+    if (diagnostic->message[0] == '\0') {
+        snprintf(diagnostic->message, sizeof(diagnostic->message), "Broker call failed for %s (%s)",
+            name, sulfur_status_string(status));
+    }
 }
 
 #ifndef _WIN32
 sulfur_status embed_sandbox_worker_call(sulfur_sandbox_worker *worker, const char *name,
-    const sulfur_embed_value *arguments, size_t count, sulfur_embed_value *result,
-    sulfur_embed_diagnostic *diagnostic)
+    const sulfur_embed_value *arguments, size_t count, sulfur_embed_value *result, sulfur_embed_diagnostic *diagnostic)
 {
-    if (diagnostic != NULL) {
-        *diagnostic = (sulfur_embed_diagnostic){0};
-    }
     if (worker == NULL || name == NULL || result == NULL) {
         return SULFUR_STATUS_INVALID_ARGUMENT;
     }
@@ -142,8 +179,8 @@ sulfur_status embed_sandbox_worker_call(sulfur_sandbox_worker *worker, const cha
     }
     if (status == SULFUR_STATUS_SUCCESS) {
         status = embed_sandbox_decode_packet(reply, size, &limits, result);
-    } else if (diagnostic != NULL && reply != NULL && size != 0) {
-        decode_diagnostic(reply, size, &limits, diagnostic);
+    } else if (diagnostic != NULL) {
+        embed_sandbox_call_failed(name, status, reply, size, &limits, diagnostic);
     }
     free(reply);
     return status;
