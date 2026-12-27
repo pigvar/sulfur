@@ -1172,7 +1172,7 @@ static void test_convolution_matches_direct_sum(void **state)
                 sulfur_math_diagnostics diagnostics;
                 assert_int_equal(sulfur_math_last_diagnostics(math, &diagnostics), SULFUR_STATUS_SUCCESS);
                 scheduled = diagnostics.path == SULFUR_MATH_EXECUTION_SCHEDULED;
-                if (scheduled && getenv("SULFUR_TEST_AUDIO_VULKAN") != NULL) {
+                if (scheduled) {
                     printf("Convolver forward FFT batch: %.3f ms on Vulkan\n",
                            diagnostics.compute_device_seconds * 1000.0);
                 }
@@ -1191,9 +1191,7 @@ static void test_convolution_matches_direct_sum(void **state)
         sulfur_audio_graph_destroy(graph);
         sulfur_audio_sound_destroy(sound);
     }
-    if (getenv("SULFUR_TEST_AUDIO_VULKAN") != NULL) {
-        assert_true(scheduled);
-    }
+    assert_true(scheduled);
     sulfur_math_context_destroy(math);
     sulfur_audio_resource_destroy(resource);
 }

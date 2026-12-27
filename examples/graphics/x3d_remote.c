@@ -10,7 +10,7 @@
 
 enum { MAX_DOCUMENT_BYTES = 16 << 20 };
 
-void x3d_remote_http_config(sulfur_http_configuration *config)
+void x3d_remote_http_config(sulfur_http_configuration *config, const char *location)
 {
     static const char *const hosts[] = {"sourceforge.net", "www.web3d.org", "web3d.org"};
     sulfur_http_configuration_default(config);
@@ -21,6 +21,12 @@ void x3d_remote_http_config(sulfur_http_configuration *config)
     config->max_response_bytes = MAX_DOCUMENT_BYTES;
     config->connect_timeout_ms = 3000;
     config->transfer_timeout_ms = 7000;
+    static const char *const loopback[] = {"127.0.0.1"};
+    if (location != NULL && strncmp(location, "http://127.0.0.1:", sizeof("http://127.0.0.1:") - 1) == 0) {
+        config->require_https = false;
+        config->allowed_hosts = loopback;
+        config->allowed_host_count = 1;
+    }
 }
 
 static uint64_t remote_time_ms(void)

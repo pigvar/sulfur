@@ -17,23 +17,36 @@
 #include <quickjs.h>
 #pragma GCC diagnostic pop
 
-#include "src/sandbox/budget.h"
-
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <signal.h>
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
 #include <threads.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include "src/sandbox/budget.h"
+
+#include <poll.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 static char worker_path[4096];
 static char denied_landlock_path[4096];
 static char thread_worker_path[4096];
+#endif
+
+/* Windows runs isolated requests in JavaScript only, and without typed bindings. */
+#ifdef _WIN32
+enum { WORKER_LANGUAGES = 1 };
+#else
+enum { WORKER_LANGUAGES = 2 };
+#endif
+
 static char javascript_path[4096];
 static char python_path[4096];
 static char webassembly_path[4096];
@@ -44,11 +57,16 @@ static char java_jar_path[4096];
 
 static sulfur_sandbox_state await(sulfur_sandbox *sandbox, sulfur_sandbox_state pending)
 {
+#ifdef _WIN32
+    const sulfur_sandbox_state state = sulfur_sandbox_poll(sandbox);
+    assert_int_not_equal(state, pending);
+#else
     sulfur_sandbox_state state;
     struct pollfd fd = {.fd = sulfur_sandbox_fd(sandbox), .events = POLLIN};
     while ((state = sulfur_sandbox_poll(sandbox)) == pending) {
         assert_int_equal(poll(&fd, 1, 3000), 1);
     }
+#endif
     return state;
 }
 
@@ -67,6 +85,7 @@ static sulfur_sandbox *start_worker(const char *path, const sulfur_execution_pol
     return sandbox;
 }
 
+#ifndef _WIN32
 static sulfur_sandbox *start(const sulfur_execution_policy *policy)
 {
     return start_worker(worker_path, policy);
@@ -419,6 +438,8 @@ static void test_cancel_timeout_and_policy(void **unused)
     sulfur_sandbox_destroy(sandbox);
 }
 
+#endif
+
 static sulfur_status double_value(sulfur_embed_context *context, void *object, const sulfur_embed_value *args,
     size_t count, sulfur_embed_value *result, sulfur_embed_diagnostic *diagnostic, void *user)
 {
@@ -432,6 +453,7 @@ static sulfur_status double_value(sulfur_embed_context *context, void *object, c
     return SULFUR_STATUS_SUCCESS;
 }
 
+#ifndef _WIN32
 static void observe(sulfur_sandbox *sandbox, sulfur_sandbox_state state, void *user)
 {
     (void)sandbox;
@@ -445,6 +467,8 @@ static void await_event(sulfur_event_loop *loop, const sulfur_sandbox_state *obs
     }
     assert_int_equal(*observed, wanted);
 }
+
+#endif
 
 static void test_typed_broker(void **unused)
 {
@@ -493,6 +517,7 @@ static void test_typed_broker(void **unused)
     assert_int_equal(sulfur_embed_sandbox_broker_resolve(broker, SULFUR_EXECUTION_SCENE, &token, &identity),
         SULFUR_STATUS_UNSUPPORTED);
 
+#ifndef _WIN32
     sulfur_sandbox *sandbox = NULL;
     assert_int_equal(sulfur_sandbox_create(worker_path, &policy, &sandbox, NULL), SULFUR_STATUS_SUCCESS);
     assert_int_equal(sulfur_sandbox_set_broker(sandbox, sulfur_embed_sandbox_broker_handle, broker),
@@ -520,6 +545,7 @@ static void test_typed_broker(void **unused)
     sulfur_sandbox_destroy(sandbox);
     sulfur_event_loop_destroy(loop);
     sulfur_event_context_destroy(events);
+#endif
     sulfur_embed_sandbox_broker_destroy(broker);
 }
 
@@ -550,7 +576,7 @@ static void test_script_workers(void **unused)
         "let calls = 0; function invoke(values) { return test.double(values[0]) + calls++; }",
         "calls = 0\ndef invoke(values):\n    global calls\n    calls += 1\n    return test.double(values[0]) + calls - 1\n",
     };
-    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
+    for (size_t i = 0; i < WORKER_LANGUAGES; ++i) {
         sulfur_execution_policy policy;
         assert_int_equal(sulfur_execution_policy_default_with_lifetime(SULFUR_EXECUTION_GAME_MOD, SULFUR_EXECUTION_PERSISTENT, &policy), SULFUR_STATUS_SUCCESS);
         if (i == 1) {
@@ -736,9 +762,15 @@ static void test_structured_interoperability(void **unused)
             load = (sulfur_embed_request){.operation = SULFUR_EMBED_LOAD_ARTIFACT, .as.artifact = {program, size}};
         }
         for (unsigned isolated = 0; isolated <= 1; ++isolated) {
+#ifdef _WIN32
+            if (isolated) {
+                continue;
+            }
+#else
             if (isolated && i == 3 && sulfur_sandbox_discover().landlock_abi < 8) {
                 continue;
             }
+#endif
             print_message("Structured Embed round trip: %s (%s)\n", languages[i], isolated ? "worker" : "in-process");
             unsigned calls = 0;
             const sulfur_embed_binding binding = {.kind = SULFUR_EMBED_BIND_FUNCTION,
@@ -854,6 +886,7 @@ static void test_structured_interoperability(void **unused)
     sulfur_embed_value_release(&items[4]);
 }
 
+#ifndef _WIN32
 static void compile_artifact(bool python, sulfur_embed_value *artifact)
 {
     if (python) {
@@ -904,7 +937,7 @@ static void test_portable_worker_values(void **unused)
         "function callHost() { return test.echo({amount: 42}).amount; }",
         "def callHost():\n    return test.echo({'amount': 42})['amount']\n",
     };
-    for (size_t i = 0; i < 2; ++i) {
+    for (size_t i = 0; i < WORKER_LANGUAGES; ++i) {
         sulfur_embed_value artifact = {0};
         compile_artifact(i == 1, &artifact);
         assert_int_equal(artifact.kind, SULFUR_EMBED_BYTES);
@@ -966,6 +999,8 @@ static void test_portable_worker_values(void **unused)
     }
 }
 
+#endif
+
 static sulfur_embed_value *nested_value(size_t depth)
 {
     sulfur_embed_value *levels = calloc(depth + 1, sizeof(*levels));
@@ -986,6 +1021,7 @@ static size_t nested_depth(const sulfur_embed_value *value)
     return depth;
 }
 
+#ifndef _WIN32
 static sulfur_status call_script(sulfur_sandbox *sandbox, const char *name, const sulfur_embed_value *argument,
     sulfur_embed_value *result)
 {
@@ -1015,7 +1051,7 @@ static void test_large_sandbox_values(void **unused)
         "    return len(items) if items[n - 1] == n - 1 else -1\n",
     };
     sulfur_embed_value *nested = nested_value(DEPTH);
-    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
+    for (size_t i = 0; i < WORKER_LANGUAGES; ++i) {
         for (size_t round = 0; round < 2; ++round) {
             sulfur_execution_policy policy;
             assert_int_equal(sulfur_execution_policy_default(SULFUR_EXECUTION_X3D, &policy), SULFUR_STATUS_SUCCESS);
@@ -1103,6 +1139,8 @@ static void test_large_sandbox_values(void **unused)
     }
     free(nested);
 }
+
+#endif
 
 static sulfur_status wasm_double(sulfur_embed_context *context, void *object, const sulfur_embed_value *args,
     size_t count, sulfur_embed_value *result, sulfur_embed_diagnostic *diagnostic, void *user)
@@ -1201,6 +1239,7 @@ static void test_webassembly(void **unused)
     assert_non_null(strstr(sulfur_embed_last_diagnostic(context)->message, "instruction"));
     assert_int_equal(sulfur_embed_context_destroy(context), SULFUR_STATUS_SUCCESS);
 
+#ifndef _WIN32
     sulfur_execution_policy policy;
     assert_int_equal(sulfur_execution_policy_default_with_lifetime(SULFUR_EXECUTION_GAME_MOD, SULFUR_EXECUTION_PERSISTENT, &policy), SULFUR_STATUS_SUCCESS);
     const sulfur_execution_grant grants[] = {
@@ -1247,6 +1286,7 @@ static void test_webassembly(void **unused)
     sulfur_embed_value_release(&result);
     sulfur_sandbox_destroy(sandbox);
     sulfur_embed_sandbox_broker_destroy(broker);
+#endif
 }
 
 struct scheduled_context {
@@ -1582,7 +1622,7 @@ static void test_value_budgets(void **unused)
 
     const char *paths[] = {javascript_path, python_path};
     const char *programs[] = {"Array.from({length: 5000}, (_, i) => i)", "list(range(5000))"};
-    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
+    for (size_t i = 0; i < WORKER_LANGUAGES; ++i) {
         for (size_t round = 0; round < 2; ++round) {
             sulfur_execution_policy policy;
             assert_int_equal(sulfur_execution_policy_default_with_lifetime(SULFUR_EXECUTION_GAME_MOD,
@@ -1618,6 +1658,7 @@ static void test_value_budgets(void **unused)
     free(numbers);
 }
 
+#ifndef _WIN32
 static void test_java(void **unused)
 {
     (void)unused;
@@ -1719,17 +1760,38 @@ static void test_java(void **unused)
     sulfur_embed_sandbox_broker_destroy(broker);
 }
 
+#endif
+
 int main(void)
 {
+#ifdef _WIN32
+    /* The runtime reads its modules next to jvm.dll and cannot follow the runfiles symbolic links. */
+    char link[MAX_PATH], jvm[MAX_PATH];
+    const char *java_home = getenv("SULFUR_JAVA_HOME");
+    if (java_home == NULL || snprintf(link, sizeof(link), "%s/bin/server/jvm.dll", java_home) >= (int)sizeof(link)) {
+        fputs("Java tests need the runtime in SULFUR_JAVA_HOME\n", stderr);
+        return 1;
+    }
+    const HANDLE file = CreateFileA(link, 0, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    const DWORD length = GetFinalPathNameByHandleA(file, jvm, sizeof(jvm), FILE_NAME_NORMALIZED);
+    CloseHandle(file);
+    if (length <= 4 || length >= sizeof(jvm) ||
+        LoadLibraryExA(jvm + 4, NULL, LOAD_WITH_ALTERED_SEARCH_PATH) == NULL) {
+        fprintf(stderr, "Cannot load %s\n", link);
+        return 1;
+    }
+#endif
     const char *root = getenv("TEST_SRCDIR");
     const char *workspace = getenv("TEST_WORKSPACE");
     if (root == NULL || workspace == NULL ||
+#ifndef _WIN32
         snprintf(worker_path, sizeof(worker_path), "%s/%s/tests/integration/embed/sandbox_worker", root, workspace)
             >= (int)sizeof(worker_path) ||
         snprintf(denied_landlock_path,sizeof(denied_landlock_path),"%s/%s/tests/integration/embed/sandbox_worker_without_landlock",
             root,workspace) >= (int)sizeof(denied_landlock_path) ||
         snprintf(thread_worker_path,sizeof(thread_worker_path),"%s/%s/tests/integration/embed/sandbox_thread_worker",
             root,workspace) >= (int)sizeof(thread_worker_path) ||
+#endif
         snprintf(javascript_path, sizeof(javascript_path), "%s/%s/sulfur_embed_javascript_worker", root, workspace)
             >= (int)sizeof(javascript_path) ||
         snprintf(python_path, sizeof(python_path), "%s/%s/sulfur_embed_python_worker", root, workspace)
@@ -1746,23 +1808,32 @@ int main(void)
             >= (int)sizeof(java_jar_path)) {
         return 1;
     }
+#ifndef _WIN32
     const sulfur_sandbox_capabilities capabilities = sulfur_sandbox_discover();
     if (capabilities.landlock_abi < 3 || !capabilities.seccomp_filter || !capabilities.pidfd || getuid() == 0) {
         fprintf(stderr, "Sandbox tests require unprivileged Linux with Landlock, seccomp and pidfds\n");
-        return 77;
+        return 1;
     }
-    const struct CMUnitTest tests[] = {cmocka_unit_test(test_enforcement),
+#endif
+    const struct CMUnitTest tests[] = {
+#ifndef _WIN32
+        cmocka_unit_test(test_enforcement),
         cmocka_unit_test(test_final_packet_survives_exit),
         cmocka_unit_test(test_worker_failures), cmocka_unit_test(test_cancel_timeout_and_policy),
         cmocka_unit_test(test_bucket), cmocka_unit_test(test_persistent_requests),
         cmocka_unit_test(test_persistent_rate_and_output), cmocka_unit_test(test_persistent_timeouts),
-        cmocka_unit_test(test_typed_broker), cmocka_unit_test(test_script_workers), cmocka_unit_test(test_portable_worker_values),
+        cmocka_unit_test(test_java), cmocka_unit_test(test_portable_worker_values),
+#endif
+        cmocka_unit_test(test_typed_broker), cmocka_unit_test(test_script_workers),
         cmocka_unit_test(test_webassembly), cmocka_unit_test(test_webassembly_default_instruction_limit),
         cmocka_unit_test(test_typed_wasm_contexts), cmocka_unit_test(test_typed_dynamic_contexts),
-        cmocka_unit_test(test_java_contexts), cmocka_unit_test(test_java),
+        cmocka_unit_test(test_java_contexts),
         cmocka_unit_test(test_structured_interoperability), cmocka_unit_test(test_value_budgets),
+#ifndef _WIN32
         cmocka_unit_test(test_large_sandbox_values),
         /* Drains the output allowance shared by every worker in the process, so it runs last. */
-        cmocka_unit_test(test_application_output_limit)};
+        cmocka_unit_test(test_application_output_limit),
+#endif
+    };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

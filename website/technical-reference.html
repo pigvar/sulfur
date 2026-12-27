@@ -4308,12 +4308,15 @@ encountered and their resources are not fetched.
 <a href="https://www.web3d.org/x3d/content/examples/X3dResources.html#Examples">Web3D example archives</a></p>
 <p>Builds and ordinary tests run without the Web3D service. Parser and Vulkan
 tests use synthetic documents, and the HTTP tests exercise the loader using
-a loopback server. To verify the official catalog on a Wayland desktop, run
-the explicit network integration test. Set <code>SULFUR_TEST_WAYLAND_DISPLAY</code> to
-use a dedicated compositor in place of the current Wayland display.</p>
-<div class="codehilite"><pre><span></span><code>bazel<span class="w"> </span><span class="nb">test</span><span class="w"> </span>//tests/integration/graphics:x3d_network_test<span class="w"> </span>--strategy<span class="o">=</span><span class="nv">TestRunner</span><span class="o">=</span><span class="nb">local</span><span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--test_env<span class="o">=</span>WAYLAND_DISPLAY<span class="w"> </span>--test_env<span class="o">=</span>XDG_RUNTIME_DIR<span class="w"> </span>--test_output<span class="o">=</span>all
+a loopback server. The network integration tests run the X3D and glTF galleries
+against the same server on Windows and Linux. On Linux, set
+<code>SULFUR_TEST_WAYLAND_DISPLAY</code> to use a dedicated compositor in place of the
+current Wayland display. To check scenes from the official catalog, select them
+in the gallery. <code>--archive URL</code> loads the catalog's scenes from a mirror of the
+Web3D examples, over HTTPS or from <code>http://127.0.0.1</code>.</p>
+<div class="codehilite"><pre><span></span><code>bazel<span class="w"> </span><span class="nb">test</span><span class="w"> </span>//tests/integration/graphics:x3d_network_test<span class="w"> </span>//tests/integration/graphics:gltf_network_test
 bazel<span class="w"> </span><span class="nb">test</span><span class="w"> </span>//tests/integration/format:x3d_hygiene_test<span class="w"> </span>--test_output<span class="o">=</span>all
+bazel<span class="w"> </span>run<span class="w"> </span>//examples/graphics:x3d<span class="w"> </span>--<span class="w"> </span>--scene<span class="w"> </span><span class="m">3</span>
 </code></pre></div>
 
 <p>Format galleries, including future glTF and GLB galleries, must retrieve
@@ -7000,9 +7003,8 @@ Dirichlet boundaries keep the current edge pressure fixed and Neumann
 boundaries use zero normal pressure gradient. Vulkan keeps both time levels
 on the selected device across the step batch. With a <code>NULL</code> context, the
 same operation runs natively.</p>
-<p>The Audio and Scene acoustics tests accept
-<code>--test_env=SULFUR_TEST_AUDIO_VULKAN=1</code> to require Vulkan dispatch when
-checking numerical agreement with native execution.</p>
+<p>The Audio and Scene acoustics tests require Vulkan dispatch when checking
+numerical agreement with native execution, so they need a Vulkan driver.</p>
 <h3 id="multimedia-and-remote-audio">Multimedia and remote audio</h3>
 <p>Use <code>sulfur_audio_video_sync</code> with a fresh playback clock snapshot. Provide
 one audio frame and media timestamp that refer to the same instant, then

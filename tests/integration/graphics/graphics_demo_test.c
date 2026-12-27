@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include "tests/support/http_server.h"
 #include "tests/support/posix.h"
 
 #include <errno.h>
@@ -226,7 +227,6 @@ static bool example_path(const char *runfiles, const char *name, char path[PATH_
     return length >= 0 && length < PATH_MAX;
 }
 
-#ifndef _WIN32
 static void print_diagnostics(FILE *trace)
 {
     rewind(trace);
@@ -237,8 +237,6 @@ static void print_diagnostics(FILE *trace)
         }
     }
 }
-
-#endif
 
 static bool window_decoration_cases(char *demo)
 {
@@ -285,6 +283,7 @@ static bool native_environment(const char *display)
         unsetenv("DISPLAY") == 0 && setenv("WAYLAND_DISPLAY", display, 1) == 0 &&
         setenv("WAYLAND_DEBUG", "client", 1) == 0;
 }
+#endif
 
 static bool write_x3d_fixture(const char *path, const char *body)
 {
@@ -294,6 +293,27 @@ static bool write_x3d_fixture(const char *path, const char *body)
     }
     const bool written = fprintf(file, "<X3D profile='Immersive' version='4.0'><Scene>%s</Scene></X3D>", body) > 0;
     return fclose(file) == 0 && written;
+}
+
+static bool gallery_reports(char *demo, char *const args[], int stream, int result, const char *expected)
+{
+    FILE *trace = tmpfile();
+    if (trace == NULL) {
+        return false;
+    }
+    const bool passed = case_exit_status(demo, args, trace, stream) == result;
+    rewind(trace);
+    char line[4096];
+    bool matched = false;
+    while (!matched && fgets(line, sizeof(line), trace) != NULL) {
+        matched = strstr(line, expected) != NULL;
+    }
+    if (!passed || !matched) {
+        print_diagnostics(trace);
+        fprintf(stderr, "Expected gallery report: %s\n", expected);
+    }
+    fclose(trace);
+    return passed && matched;
 }
 
 static bool x3d_diagnostics(char *demo)
@@ -332,7 +352,6 @@ static bool x3d_diagnostics(char *demo)
     "<![CDATA[ecmascript:function initialize() { selection = new MFString(\"" url "\"); }]]></Script>" \
     "<ROUTE fromNode='DiagnosticScript' fromField='selection' toNode='Target' toField='set_url'/>"
     const struct { const char *body, *summary; bool live; } cases[] = {
-        {NULL, "Resource load failed", false},
         {"", "Parsed only · 0 warnings · 0 unsupported · 0 retrieval failures", false},
         {BOX, "Supported · 0 warnings · 0 unsupported · 0 retrieval failures", false},
         {MISSING, "Retrieval incomplete · 0 warnings · 0 unsupported · 1 retrieval failure", false},
@@ -350,31 +369,9 @@ static bool x3d_diagnostics(char *demo)
 #undef FALLBACK
 #undef INLINE_SCRIPT
     for (size_t i = 0; passed && i < sizeof(cases) / sizeof(*cases); ++i) {
-        FILE *trace = tmpfile();
-        if (trace == NULL) {
-            passed = false;
-            break;
-        }
-        const bool missing = cases[i].body == NULL;
-        char *args[] = {demo, "--scene", missing ? "3" : "60", "--frames", cases[i].live ? "20" : "2", "--no-audio", NULL};
-        passed = (!missing || setenv("https_proxy", "http://127.0.0.1:9", 1) == 0) &&
-            (missing || write_x3d_fixture(fixture, cases[i].body)) &&
-            case_exit_status(demo, args, trace, missing ? STDERR_FILENO : STDOUT_FILENO) == (missing ? 1 : 0);
-        if (missing && unsetenv("https_proxy") != 0) {
-            passed = false;
-        }
-        rewind(trace);
-        char line[4096];
-        bool matched = false;
-        while (!matched && fgets(line, sizeof(line), trace) != NULL) {
-            matched = strstr(line, cases[i].summary) != NULL;
-        }
-        if (!passed || !matched) {
-            print_diagnostics(trace);
-            fprintf(stderr, "Expected X3D diagnostic summary: %s\n", cases[i].summary);
-        }
-        passed = passed && matched;
-        fclose(trace);
+        char *args[] = {demo, "--scene", "60", "--frames", cases[i].live ? "20" : "2", "--no-audio", NULL};
+        passed = write_x3d_fixture(fixture, cases[i].body) &&
+            gallery_reports(demo, args, STDOUT_FILENO, 0, cases[i].summary);
     }
     unlink(fixture);
     unlink(child);
@@ -386,118 +383,117 @@ static bool x3d_diagnostics(char *demo)
     return rmdir(directory) == 0 && restored && passed;
 }
 
-static int x3d_network(int argc, char **argv, const char *runfiles)
+static bool gallery_native_case(char *demo, char *const args[])
 {
-    const char *display = getenv("SULFUR_TEST_WAYLAND_DISPLAY");
-    if (display == NULL) {
-        display = getenv("WAYLAND_DISPLAY");
-    }
-    char demo[PATH_MAX];
-    if (argc != 3 || !example_path(runfiles, argv[2], demo) || !native_environment(display)) {
-        fputs("X3D network integration needs a Wayland display.\n", stderr);
-        return 1;
-    }
-    if (unsetenv("WAYLAND_DEBUG") != 0 || !x3d_diagnostics(demo) || setenv("WAYLAND_DEBUG", "client", 1) != 0) {
-        return 1;
-    }
-    const char *const scenes[] = {"3", "33", "56"};
-    for (size_t i = 0; i < sizeof(scenes) / sizeof(*scenes); ++i) {
-        FILE *trace = tmpfile();
-        if (trace == NULL) {
-            return 1;
-        }
-        char *args[] = {demo, "--scene", (char *)scenes[i], "--frames", "3", NULL};
-        const bool passed = run_case(demo, args, 0, trace) && submitted_buffers(trace);
-        if (!passed) {
-            print_diagnostics(trace);
-        }
-        fclose(trace);
-        if (!passed) {
-            fprintf(stderr, "Remote X3D scene %s failed.\n", scenes[i]);
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static bool gltf_exercise(char *demo)
-{
-    char path[] = "/tmp/sulfur-gltf-exercise-XXXXXX";
-    const int fd = mkstemp(path);
-    if (fd < 0) {
+    FILE *trace = tmpfile();
+    if (trace == NULL) {
         return false;
     }
-    FILE *fixture = fdopen(fd, "w");
+    bool passed = run_case(demo, args, 0, trace);
+#ifndef _WIN32
+    passed = passed && submitted_buffers(trace);
+#endif
+    if (!passed) {
+        print_diagnostics(trace);
+    }
+    fclose(trace);
+    return passed;
+}
+
+static bool x3d_network(char *demo, const server *local)
+{
+#ifndef _WIN32
+    if (unsetenv("WAYLAND_DEBUG") != 0) {
+        return false;
+    }
+#endif
+    if (!x3d_diagnostics(demo)) {
+        return false;
+    }
+#ifndef _WIN32
+    if (setenv("WAYLAND_DEBUG", "client", 1) != 0) {
+        return false;
+    }
+#endif
+    char archive[64];
+    snprintf(archive, sizeof(archive), "http://127.0.0.1:%u/", local->port);
+    const char *const scenes[] = {"3", "33", "56"};
+    for (size_t i = 0; i < sizeof(scenes) / sizeof(*scenes); ++i) {
+        char *args[] = {demo, "--archive", archive, "--scene", (char *)scenes[i], "--frames", "3", NULL};
+        if (!gallery_reports(demo, args, STDOUT_FILENO, 0,
+                "remote XML, version 4.0, 1 meshes, 2 documents, Supported") ||
+            !gallery_native_case(demo, args)) {
+            fprintf(stderr, "Remote X3D scene %s failed.\n", scenes[i]);
+            return false;
+        }
+    }
+    char missing[80];
+    snprintf(missing, sizeof(missing), "%smissing/", archive);
+    char *args[] = {demo, "--archive", missing, "--scene", "3", "--frames", "3", NULL};
+    return gallery_reports(demo, args, STDERR_FILENO, 1, "Resource load failed");
+}
+
+static bool gltf_network(char *demo, const server *local)
+{
+    char path[PATH_MAX], catalog[96];
+    if (!temporary_path(path, sizeof(path), "sulfur-gltf-exercise.gltf")) {
+        return false;
+    }
+    FILE *fixture = fopen(path, "w");
     if (fixture == NULL) {
-        close(fd);
-        unlink(path);
         return false;
     }
     const bool written = fputs("{\"asset\":{\"version\":\"2.0\"},"
         "\"accessors\":[{\"count\":1,\"componentType\":5126,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[0,0,0]}],"
         "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"mode\":0}]}],"
         "\"nodes\":[{\"mesh\":0}],\"scenes\":[{\"nodes\":[0]},{}],\"scene\":1}", fixture) >= 0;
-    bool success = fclose(fixture) == 0 && written;
-    FILE *trace = tmpfile();
-    if (success && trace != NULL) {
-        char *args[] = {demo, "--headless", "--exercise", "--file", path, "--scene", "1", "--frames", "2", NULL};
-        success = case_exit_status(demo, args, trace, STDOUT_FILENO) == 0;
-        rewind(trace);
-        char line[4096];
-        bool matched = false;
-        while (fgets(line, sizeof(line), trace) != NULL) {
-            matched |= strstr(line, "glTF exercise scene 1/2 · 0 clip samples · 0 variants · 0 cameras · "
-                "2 mesh draws · framebuffer checksum") != NULL;
-        }
-        success &= matched;
-        if (!success) {
-            print_diagnostics(trace);
-        }
-    } else {
-        success = false;
-    }
-    if (trace != NULL) {
-        fclose(trace);
-    }
-    return unlink(path) == 0 && success;
-}
-
-static int gltf_network(int argc, char **argv, const char *runfiles)
-{
-    const char *display = getenv("SULFUR_TEST_WAYLAND_DISPLAY");
-    if (display == NULL) {
-        display = getenv("WAYLAND_DISPLAY");
-    }
-    char demo[PATH_MAX];
-    if (argc != 3 || !example_path(runfiles, argv[2], demo) || !native_environment(display)) {
-        fputs("glTF network integration needs a Wayland display.\n", stderr);
-        return 1;
-    }
-    if (!gltf_exercise(demo)) {
+    char *exercise[] = {demo, "--headless", "--exercise", "--file", path, "--scene", "1", "--frames", "2", NULL};
+    const bool exercised = fclose(fixture) == 0 && written &&
+        gallery_reports(demo, exercise, STDOUT_FILENO, 0, "glTF exercise scene 1/2 · 0 clip samples · 0 variants · 0 cameras · "
+            "2 mesh draws · framebuffer checksum");
+    if (unlink(path) != 0 || !exercised) {
         fputs("glTF headless scene selection and framebuffer check failed.\n", stderr);
-        return 1;
+        return false;
     }
-    const char *const models[] = {"DamagedHelmet", "BoxAnimated", "MaterialsVariantsShoe"};
-    for (size_t i = 0; i < sizeof(models) / sizeof(*models); ++i) {
-        FILE *trace = tmpfile();
-        if (trace == NULL) {
-            return 1;
-        }
-        char *args[] = {demo, "--model", (char *)models[i], "--frames", "3", NULL};
-        const bool passed = run_case(demo, args, 0, trace) && submitted_buffers(trace);
-        if (!passed) {
-            print_diagnostics(trace);
-        }
-        fclose(trace);
-        if (!passed) {
-            fprintf(stderr, "Remote glTF model %s failed.\n", models[i]);
-            return 1;
+    snprintf(catalog, sizeof(catalog), "http://127.0.0.1:%u/gltf/model-index.json", local->port);
+    const char *const formats[] = {"glTF", "glTF-Binary"};
+    const char *const reports[] = {"glTF exercise scene 1/2 · 0 clip samples · 2 variants",
+        "glTF exercise scene 1/1 · 0 clip samples · 0 variants"};
+    for (size_t i = 0; i < sizeof(formats) / sizeof(*formats); ++i) {
+        char *headless[] = {demo, "--headless", "--exercise", "--catalog", catalog, "--model", "BoxPair",
+            "--format", (char *)formats[i], "--frames", "2", NULL};
+        char *native[] = {demo, "--catalog", catalog, "--model", "BoxPair",
+            "--format", (char *)formats[i], "--frames", "3", NULL};
+        if (!gallery_reports(demo, headless, STDOUT_FILENO, 0, reports[i]) || !gallery_native_case(demo, native)) {
+            fprintf(stderr, "Remote glTF model format %s failed.\n", formats[i]);
+            return false;
         }
     }
-    return 0;
+    return true;
 }
 
+static int network_suite(int argc, char **argv, const char *runfiles)
+{
+    char demo[PATH_MAX];
+    if (argc != 3 || !example_path(runfiles, argv[2], demo)) {
+        return 1;
+    }
+#ifndef _WIN32
+    const char *display = getenv("SULFUR_TEST_WAYLAND_DISPLAY");
+    if (!native_environment(display != NULL ? display : getenv("WAYLAND_DISPLAY"))) {
+        fputs("Network galleries need a Wayland display.\n", stderr);
+        return 1;
+    }
 #endif
+    server local;
+    if (!server_open(&local)) {
+        fputs("Could not start the local HTTP server.\n", stderr);
+        return 1;
+    }
+    const bool passed = strcmp(argv[1], "--x3d-network") == 0 ? x3d_network(demo, &local) : gltf_network(demo, &local);
+    server_close(&local);
+    return passed ? 0 : 1;
+}
 
 static int visual_suite(int argc, char **argv, const char *runfiles)
 {
@@ -598,14 +594,9 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "--visual-suite") == 0) {
         return visual_suite(argc, argv, runfiles);
     }
-#ifndef _WIN32
-    if (strcmp(argv[1], "--x3d-network") == 0) {
-        return x3d_network(argc, argv, runfiles);
+    if (strcmp(argv[1], "--x3d-network") == 0 || strcmp(argv[1], "--gltf-network") == 0) {
+        return network_suite(argc, argv, runfiles);
     }
-    if (strcmp(argv[1], "--gltf-network") == 0) {
-        return gltf_network(argc, argv, runfiles);
-    }
-#endif
     char demo[PATH_MAX];
     if (argc != 2 || !example_path(runfiles, argv[1], demo)) {
         return 1;

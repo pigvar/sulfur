@@ -9,6 +9,7 @@ cc_test(
         "@platforms//os:windows": [],
         "//conditions:default": ["-lm"],
     }),
+    tags = ["linux"],
     target_compatible_with = ["@platforms//os:linux"],
 )
 
@@ -17,6 +18,6 @@ cc_test(
     srcs = ["wasapi_test.c"],
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
     deps = ["//:sulfur_audio"],
-    tags = ["exclusive"],
+    tags = ["exclusive", "windows"],
     target_compatible_with = ["@platforms//os:windows"],
 )

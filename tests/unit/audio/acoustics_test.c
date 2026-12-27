@@ -323,9 +323,7 @@ static void test_acoustic_wave(void **state)
                    (unsigned long long)diagnostics.dispatches, diagnostics.compute_device_seconds * 1000.0);
         }
     }
-    if (getenv("SULFUR_TEST_AUDIO_VULKAN") != NULL) {
-        assert_true(scheduled);
-    }
+    assert_true(scheduled);
     sulfur_math_context_destroy(math);
 }
 

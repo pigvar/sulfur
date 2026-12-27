@@ -49,7 +49,7 @@ static const char *const supported_extensions[] = {
     "KHR_xmp_json_ld",
 };
 
-void gltf_remote_http_config(sulfur_http_configuration *config)
+void gltf_remote_http_config(sulfur_http_configuration *config, const char *location)
 {
     static const char *const hosts[] = {"raw.githubusercontent.com"};
     sulfur_http_configuration_default(config);
@@ -60,6 +60,12 @@ void gltf_remote_http_config(sulfur_http_configuration *config)
     config->max_response_bytes = MAX_DOCUMENT_BYTES;
     config->connect_timeout_ms = 5000;
     config->transfer_timeout_ms = 20000;
+    static const char *const loopback[] = {"127.0.0.1"};
+    if (location != NULL && strncmp(location, "http://127.0.0.1:", sizeof("http://127.0.0.1:") - 1) == 0) {
+        config->require_https = false;
+        config->allowed_hosts = loopback;
+        config->allowed_host_count = 1;
+    }
 }
 
 bool gltf_extension_supported(const char *name)

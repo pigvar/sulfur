@@ -119,6 +119,44 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  test-windows:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install current LLVM
+        run: |
+          choco upgrade llvm -y --no-progress
+          "/c/Program Files/LLVM/bin/clang-cl.exe" --version
+      - name: Set up pinned Bazel
+        uses: bazel-contrib/setup-bazel@0.19.1
+        with:
+          bazelisk-version: 1.x
+          bazelisk-cache: true
+          repository-cache: true
+      - name: Install a virtual audio device
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # v1.0.6
+      - name: Install a software Vulkan driver
+        # The runner is elevated, so the loader ignores VK_DRIVER_FILES and finds drivers in the registry.
+        run: |
+          archive=mesa3d-26.3.3-release-msvc.7z
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/$archive"
+          echo "13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c *$RUNNER_TEMP/$archive" | sha256sum -c
+          7z x -y -o"$RUNNER_TEMP\\mesa" "$RUNNER_TEMP\\$archive" x64 > /dev/null
+          bazel --output_user_root=C:/b build @sulfur_windows_vulkan//:headers
+          cp "$(bazel --output_user_root=C:/b info output_base)/external/+windows_vulkan_sdk+sulfur_windows_vulkan/bin/vulkan-1.dll" \
+            /c/Windows/System32/
+          MSYS_NO_PATHCONV=1 reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' \
+            /v "$RUNNER_TEMP\\mesa\\x64\\lvp_icd.x86_64.json" /t REG_DWORD /d 0 /f
+      - name: Run test suite
+        run: bazel --output_user_root=C:/b test --config=release --build_tests_only --test_output=errors //...
+
   attach-windows:
     if: github.event_name == 'workflow_dispatch' && inputs.attach_windows_to != ''
     needs: build-windows
@@ -154,7 +192,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [build, build-windows]
+    needs: [build, build-windows, test-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -99,7 +99,7 @@ typedef struct gltf_remote_scene {
     size_t cache_hits;
 } gltf_remote_scene;
 
-void gltf_remote_http_config(sulfur_http_configuration *config);
+void gltf_remote_http_config(sulfur_http_configuration *config, const char *location);
 
 bool gltf_extension_supported(const char *name);
 const char *const *gltf_supported_extensions(size_t *count);

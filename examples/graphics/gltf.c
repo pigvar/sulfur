@@ -803,7 +803,8 @@ static void start_model_load(gallery *state, bool fetch_catalog, bool bypass_cac
         note(state, true, "Could not allocate model load job");
         return;
     }
-    gltf_remote_http_config(&job->remote.http);
+    gltf_remote_http_config(&job->remote.http,
+        state->direct_mode ? state->direct_location : state->catalog_url);
     job->remote.http.no_cache = bypass_cache;
     job->remote.cancelled = job_cancelled;
     job->remote.cancel_user = job;
@@ -2297,7 +2298,7 @@ static int run_headless(gallery *state, uint32_t limit, bool exercise)
         status = create_environments(state);
     }
     gltf_remote_scene remote = {0};
-    gltf_remote_http_config(&remote.http);
+    gltf_remote_http_config(&remote.http, state->direct_mode ? state->direct_location : state->catalog_url);
     char target_url[512] = "";
     if (status == SULFUR_STATUS_SUCCESS) {
         if (state->direct_mode) {

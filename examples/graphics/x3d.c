@@ -320,6 +320,7 @@ struct gallery_load {
     pthread_t thread;
     atomic_bool cancelled, done;
     size_t selection;
+    const char *archive;
     x3d_remote_scene remote;
     sulfur_status status;
 };
@@ -392,6 +393,7 @@ typedef struct gallery {
     sulfur_event_timer audio_timer;
     uint64_t audio_frame;
     bool disable_audio;
+    const char *archive;
     bool exercise;
     double exercise_elapsed;
     uint32_t exercise_pointer_captures, exercise_key_events, exercise_viewpoints;
@@ -1123,7 +1125,13 @@ static void *load_scene_worker(void *user)
     struct gallery_load *job = user;
     const struct gallery_entry *entry = &manifest[job->selection];
     if (entry->url != NULL) {
-        job->status = x3d_remote_open(&job->remote, entry->url);
+        char mirrored[1024];
+        const size_t published = sizeof(X3D_EXAMPLES_HTTP2) - 1;
+        const bool relocate = job->archive != NULL && strncmp(entry->url, X3D_EXAMPLES_HTTP2, published) == 0;
+        const int length = relocate ?
+            snprintf(mirrored, sizeof(mirrored), "%s%s", job->archive, entry->url + published) : 0;
+        job->status = length < 0 || (size_t)length >= sizeof(mirrored) ? SULFUR_STATUS_INVALID_ARGUMENT :
+            x3d_remote_open(&job->remote, relocate ? mirrored : entry->url);
     } else {
         const sulfur_scene_document_configuration config = {
             .retain_scripts = !job->remote.disable_scripts, .cancelled = gallery_cancelled, .cancel_user = job,
@@ -1152,7 +1160,8 @@ static void start_scene_load(gallery *state)
         return;
     }
     job->selection = state->selected;
-    x3d_remote_http_config(&job->remote.http);
+    job->archive = state->archive;
+    x3d_remote_http_config(&job->remote.http, state->archive);
     job->remote.cancelled = gallery_cancelled;
     job->remote.cancel_user = job;
     job->remote.disable_scripts = state->disable_scripts;
@@ -2461,8 +2470,10 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--scene") == 0 && i + 1 < argc &&
             sulfur_example_parse_frames(argv[i + 1], &scene) && scene <= SCENE_COUNT) {
             ++i;
+        } else if (strcmp(argv[i], "--archive") == 0 && i + 1 < argc) {
+            state.archive = argv[++i];
         } else {
-            fputs("Usage: x3d [--scene N] [--frames N] [--exercise] [--no-scripts] [--no-audio]\n", stderr);
+            fputs("Usage: x3d [--scene N] [--archive URL] [--frames N] [--exercise] [--no-scripts] [--no-audio]\n", stderr);
             return 1;
         }
     }

@@ -494,15 +494,17 @@ static sulfur_status exercise_mixer_matrix(sulfur_math_context *context, const s
     if (context == NULL) {
         return sulfur_matrix_multiply(NULL, a, b, out);
     }
-    if (getenv("SULFUR_TEST_AUDIO_VULKAN") != NULL) {
-        return sulfur_matrix_multiply_tiled_resident(context, a, b, out, 64U);
-    }
-    return SULFUR_STATUS_DEVICE_LOST;
+    return sulfur_matrix_multiply_tiled_resident(context, a, b, out, 64U);
 }
 
-static void test_mixer(void **state)
+static sulfur_status lose_mixer_device(sulfur_math_context *context, const sulfur_matrix *a,
+                                       const sulfur_matrix *b, sulfur_matrix *out)
 {
-    (void)state;
+    return context == NULL ? sulfur_matrix_multiply(NULL, a, b, out) : SULFUR_STATUS_DEVICE_LOST;
+}
+
+static void check_mixer(bool vulkan)
+{
     sulfur_audio_resource *resource = ramp_resource(8U);
     sulfur_audio_sound *sounds[3] = {NULL, NULL, NULL};
     for (size_t index = 0U; index < 3U; index++) {
@@ -530,7 +532,7 @@ static void test_mixer(void **state)
 
     sulfur_math_context *math = NULL;
     assert_int_equal(sulfur_math_context_create(&math), SULFUR_STATUS_SUCCESS);
-    const sulfur_math_executor executor = {.context = math, .matrix_multiply = exercise_mixer_matrix};
+    const sulfur_math_executor executor = {.context = math, .matrix_multiply = vulkan ? exercise_mixer_matrix : lose_mixer_device};
     assert_int_equal(sulfur_audio_mixer_set_acceleration(mixer, &executor), SULFUR_STATUS_SUCCESS);
 
     int16_t output[600];
@@ -549,7 +551,7 @@ static void test_mixer(void **state)
         assert_int_equal(output[frame], expected);
     }
     assert_int_equal(output[11], 32767);
-    if (getenv("SULFUR_TEST_AUDIO_VULKAN") != NULL) {
+    if (vulkan) {
         sulfur_math_diagnostics diagnostics;
         assert_int_equal(sulfur_math_last_diagnostics(math, &diagnostics), SULFUR_STATUS_SUCCESS);
         assert_int_equal(diagnostics.path, SULFUR_MATH_EXECUTION_SCHEDULED);
@@ -583,6 +585,18 @@ static void test_mixer(void **state)
     for (size_t index = 0U; index < 3U; index++) {
         sulfur_audio_sound_destroy(sounds[index]);
     }
+}
+
+static void test_mixer(void **state)
+{
+    (void)state;
+    check_mixer(true);
+}
+
+static void test_mixer_device_lost(void **state)
+{
+    (void)state;
+    check_mixer(false);
 }
 
 typedef struct collected_blocks {
@@ -1901,6 +1915,7 @@ int main(void)
         cmocka_unit_test(test_sound_seek_preserves_pause),
         cmocka_unit_test(test_renderer_services_shared_gain_bus),
         cmocka_unit_test(test_mixer),
+        cmocka_unit_test(test_mixer_device_lost),
         cmocka_unit_test(test_destinations),
         cmocka_unit_test(test_stream_destination),
         cmocka_unit_test(test_synth_notes),

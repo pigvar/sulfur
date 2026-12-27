@@ -748,13 +748,8 @@ static bool initialize_bridge(java_state *state)
 #ifdef _WIN32
 static bool java_runtime_image(char path[static MAX_PATH])
 {
-    LPCSTR address;
-    jint (JNICALL *create_vm)(JavaVM **, void **, void *) = JNI_CreateJavaVM;
-    static_assert(sizeof(address) == sizeof(create_vm));
-    memcpy(&address, &create_vm, sizeof(address));
-    HMODULE module = NULL;
-    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, address, &module)) {
+    const HMODULE module = GetModuleHandleA("jvm.dll");
+    if (module == NULL) {
         return false;
     }
     const DWORD length = GetModuleFileNameA(module, path, MAX_PATH);

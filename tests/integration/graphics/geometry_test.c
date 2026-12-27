@@ -283,7 +283,7 @@ static void test_navigation_resource_reuse_and_switching(void **state)
     assert_int_equal(geom_gallery_destroy(&gallery), SULFUR_STATUS_SUCCESS);
 }
 
-static void test_native_window_if_available(void **state)
+static void test_native_window(void **state)
 {
     (void)state;
 #ifndef _WIN32
@@ -300,9 +300,6 @@ static void test_native_window_if_available(void **state)
     };
     geom_gallery gallery;
     const sulfur_status init_status = geom_gallery_init(&gallery, &opts, NULL);
-    if (init_status == SULFUR_STATUS_UNSUPPORTED) {
-        return;
-    }
     assert_int_equal(init_status, SULFUR_STATUS_SUCCESS);
     assert_non_null(gallery.window);
 
@@ -1475,7 +1472,7 @@ int main(void)
         cmocka_unit_test(test_cli_and_no_silent_fallback),
         cmocka_unit_test(test_all_nine_demonstrations_and_controls),
         cmocka_unit_test(test_navigation_resource_reuse_and_switching),
-        cmocka_unit_test(test_native_window_if_available),
+        cmocka_unit_test(test_native_window),
         cmocka_unit_test(test_runtime_extrusion_render),
         cmocka_unit_test(test_scene_particle_rendering),
         cmocka_unit_test(test_managed_shaders),

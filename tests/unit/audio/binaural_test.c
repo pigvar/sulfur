@@ -92,7 +92,7 @@ static bool render_ears(sulfur_audio_renderer *renderer, const sulfur_math_execu
             sulfur_math_diagnostics diagnostics;
             assert_int_equal(sulfur_math_last_diagnostics(executor->context, &diagnostics), SULFUR_STATUS_SUCCESS);
             scheduled = diagnostics.path == SULFUR_MATH_EXECUTION_SCHEDULED;
-            if (scheduled && getenv("SULFUR_TEST_AUDIO_VULKAN") != NULL) {
+            if (scheduled) {
                 printf("Binaural forward FFT batch: %.3f ms on Vulkan\n", diagnostics.compute_device_seconds * 1000.0);
             }
         }
@@ -204,9 +204,7 @@ static void test_binaural_objects(void **state)
     static ears accelerated;
     bool scheduled = render_object_at(hrtf, &left, sulfur_quatd_identity(), sulfur_math_context_executor(math),
                                       &accelerated);
-    if (getenv("SULFUR_TEST_AUDIO_VULKAN") != NULL) {
-        assert_true(scheduled);
-    }
+    assert_true(scheduled);
     for (size_t frame = 0U; frame < RENDER_FRAMES; frame++) {
         assert_float_equal(accelerated.left[frame], left_source.left[frame], 1e-5);
         assert_float_equal(accelerated.right[frame], left_source.right[frame], 1e-5);

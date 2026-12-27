@@ -13,32 +13,48 @@ cc_binary(
 cc_test(
     name = "sandbox_test",
     srcs = ["sandbox_test.c"],
-    copts = ["-Wextra", "-Wpedantic", "-Werror"],
+    copts = ["-Wextra", "-Wpedantic", "-Werror"] + select({
+        "@platforms//os:windows": ["-Wno-language-extension-token"],
+        "//conditions:default": [],
+    }),
     data = [
-        ":sandbox_worker",
-        ":sandbox_thread_worker",
-        ":sandbox_worker_without_landlock",
-        "//:sulfur_embed_javascript_worker",
-        "//:sulfur_embed_java_worker",
-        "//:sulfur_embed_python_worker",
-        "//:sulfur_embed_webassembly_worker",
         "//examples/embed:webassembly_workload",
         "//examples/embed:webassembly_structured_workload",
         "//examples/embed:webassembly_typed_workload",
         "//examples/embed:java_workload",
-    ],
+    ] + select({
+        "@platforms//os:windows": [],
+        "//conditions:default": [
+            ":sandbox_worker",
+            ":sandbox_thread_worker",
+            ":sandbox_worker_without_landlock",
+            "//:sulfur_embed_javascript_worker",
+            "//:sulfur_embed_java_worker",
+            "//:sulfur_embed_python_worker",
+            "//:sulfur_embed_webassembly_worker",
+        ],
+    }),
     deps = [
         "//:sulfur_embed_java",
         "//:sulfur_embed_javascript",
         "//:sulfur_embed_python",
         "//:sulfur_embed_sandbox",
         "//:sulfur_embed_webassembly",
-        "//:sulfur_sandbox",
         "//:sulfur_scheduler_native",
         "@cmocka//:cmocka",
         "@quickjs//:quickjs",
-    ],
-    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    ] + select({"@platforms//os:windows": [], "//conditions:default": ["//:sulfur_sandbox"]}),
+    env = select({
+        "@platforms//os:windows": {
+            "SULFUR_JAVA_HOME": "../+http_archive+windows_temurin_embed",
+            "SULFUR_PYTHON_HOME": "../+http_archive+windows_cpython",
+        },
+        "//conditions:default": {},
+    }),
+    linkopts = select({
+        "@platforms//os:windows": ["/DELAYLOAD:jvm.dll", "delayimp.lib"],
+        "//conditions:default": [],
+    }),
 )
 
 cc_binary(

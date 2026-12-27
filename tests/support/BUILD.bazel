@@ -6,3 +6,11 @@ cc_library(
     hdrs = ["posix.h"],
     visibility = ["//benchmarks:__pkg__", "//tests:__subpackages__"],
 )
+
+cc_library(
+    name = "http_server",
+    testonly = True,
+    hdrs = ["http_server.h"],
+    linkopts = select({"@platforms//os:windows": ["ws2_32.lib"], "//conditions:default": []}),
+    visibility = ["//tests:__subpackages__"],
+)

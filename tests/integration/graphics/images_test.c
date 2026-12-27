@@ -467,7 +467,7 @@ static void test_external_image_files(void **state)
     (void)unlink(ppm_path);
 }
 
-static void test_native_window_if_available(void **state)
+static void test_native_window(void **state)
 {
     (void)state;
 #ifndef _WIN32
@@ -484,9 +484,6 @@ static void test_native_window_if_available(void **state)
     };
     images_gallery gallery;
     const sulfur_status init_status = images_gallery_init(&gallery, &opts, NULL);
-    if (init_status == SULFUR_STATUS_UNSUPPORTED) {
-        return;
-    }
     assert_int_equal(init_status, SULFUR_STATUS_SUCCESS);
     assert_non_null(gallery.window);
     assert_int_equal(images_gallery_render_frame(&gallery), SULFUR_STATUS_SUCCESS);
@@ -567,7 +564,7 @@ int main(void)
         cmocka_unit_test(test_gallery_navigation_and_switch_cleanup),
         cmocka_unit_test(test_external_image_files),
         cmocka_unit_test(test_animated_webp_texture),
-        cmocka_unit_test(test_native_window_if_available),
+        cmocka_unit_test(test_native_window),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

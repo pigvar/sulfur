@@ -41,7 +41,7 @@ cc_test(
     args = ["$(rootpath //examples/graphics:showcase)"],
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
     data = ["//examples/graphics:showcase"],
-    deps = ["//tests/support:posix"],
+    deps = ["//tests/support:http_server", "//tests/support:posix"],
 )
 
 _READBACK_EXAMPLES = [
@@ -65,7 +65,7 @@ cc_test(
     data = _VISUAL_EXAMPLES,
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
     timeout = "long",
-    deps = ["//tests/support:posix"],
+    deps = ["//tests/support:http_server", "//tests/support:posix"],
 )
 
 cc_binary(
@@ -83,10 +83,9 @@ cc_test(
     args = ["--x3d-network", "$(rootpath //examples/graphics:x3d)"],
     data = ["//examples/graphics:x3d"],
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
-    tags = ["manual", "requires-network"],
+    env = {"NO_PROXY": "127.0.0.1"},
     timeout = "long",
-    target_compatible_with = ["@platforms//os:linux"],
-    deps = ["//tests/support:posix"],
+    deps = ["//tests/support:http_server", "//tests/support:posix"],
 )
 
 cc_test(
@@ -95,8 +94,7 @@ cc_test(
     args = ["--gltf-network", "$(rootpath //examples/graphics:gltf)"],
     data = ["//examples/graphics:gltf"],
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
-    tags = ["manual", "requires-network"],
+    env = {"NO_PROXY": "127.0.0.1"},
     timeout = "long",
-    target_compatible_with = ["@platforms//os:linux"],
-    deps = ["//tests/support:posix"],
+    deps = ["//tests/support:http_server", "//tests/support:posix"],
 )

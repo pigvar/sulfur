@@ -19,16 +19,32 @@ cc_library(
     visibility = ["//benchmarks/embed:__pkg__"],
 )
 
+_JAVA_COMMAND = """
+$(location @%s) --release 25 -d $(@D) $(location Workload.java)
+$(location @%s) --create --file $(@D)/workload.jar -C $(@D) Workload.class
+"""
+
+_CLANG = select({
+    "@platforms//os:windows": "\"$$(dirname \"$$(cygpath '$(CC)')\")/clang\"",
+    "//conditions:default": "clang",
+})
+
 genrule(
     name = "java_workload",
     srcs = ["Workload.java"],
     outs = ["Workload.class", "workload.jar"],
-    cmd = """
-$(location @temurin_embed//:bin/javac) --release 25 -d $(@D) $(location Workload.java)
-$(location @temurin_embed//:bin/jar) --create --file $(@D)/workload.jar -C $(@D) Workload.class
-""",
-    tools = ["@temurin_embed//:bin/jar", "@temurin_embed//:bin/javac", "@temurin_embed//:compiler"],
-    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    cmd = select({
+        "@platforms//os:windows": _JAVA_COMMAND % ("windows_temurin_embed//:bin/javac.exe", "windows_temurin_embed//:bin/jar.exe"),
+        "//conditions:default": _JAVA_COMMAND % ("temurin_embed//:bin/javac", "temurin_embed//:bin/jar"),
+    }),
+    tools = select({
+        "@platforms//os:windows": [
+            "@windows_temurin_embed//:bin/jar.exe",
+            "@windows_temurin_embed//:bin/javac.exe",
+            "@windows_temurin_embed//:compiler",
+        ],
+        "//conditions:default": ["@temurin_embed//:bin/jar", "@temurin_embed//:bin/javac", "@temurin_embed//:compiler"],
+    }),
     visibility = ["//visibility:public"],
 )
 
@@ -36,8 +52,8 @@ genrule(
     name = "webassembly_typed_workload",
     srcs = ["workload.c"],
     outs = ["typed_workload.wasm"],
-    cmd = "clang --target=wasm32 -DSULFUR_TYPED_WORKLOAD -O2 -nostdlib -Wl,--no-entry,--export=convert,--export=again,--export=portable,--max-memory=1048576 $< -o $@",
-    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    cmd = _CLANG + " --target=wasm32 -DSULFUR_TYPED_WORKLOAD -O2 -nostdlib -Wl,--no-entry,--export=convert,--export=again,--export=portable,--max-memory=1048576 $< -o $@",
+    toolchains = ["@rules_cc//cc:current_cc_toolchain"],
     visibility = ["//tests/integration/embed:__pkg__"],
 )
 
@@ -45,8 +61,8 @@ genrule(
     name = "webassembly_structured_workload",
     srcs = ["workload.c"],
     outs = ["structured_workload.wasm"],
-    cmd = "clang --target=wasm32 -std=c23 -DSULFUR_TYPED_WORKLOAD -DSULFUR_STRUCTURED_WORKLOAD -O2 -nostdlib -Wl,--no-entry,--export=__sulfur_embed_scratch_v1,--max-memory=1048576 $< -o $@",
-    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    cmd = _CLANG + " --target=wasm32 -std=c23 -DSULFUR_TYPED_WORKLOAD -DSULFUR_STRUCTURED_WORKLOAD -O2 -nostdlib -Wl,--no-entry,--export=__sulfur_embed_scratch_v1,--max-memory=1048576 $< -o $@",
+    toolchains = ["@rules_cc//cc:current_cc_toolchain"],
     visibility = ["//tests/integration/embed:__pkg__"],
 )
 
@@ -54,8 +70,8 @@ genrule(
     name = "webassembly_workload",
     srcs = ["workload.c"],
     outs = ["workload.wasm"],
-    cmd = "clang --target=wasm32 -O2 -nostdlib -Wl,--no-entry,--export=add,--export=through_host,--export=grow,--export=count,--export=spin,--max-memory=1048576 $(location workload.c) -o $@",
-    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    cmd = _CLANG + " --target=wasm32 -O2 -nostdlib -Wl,--no-entry,--export=add,--export=through_host,--export=grow,--export=count,--export=spin,--max-memory=1048576 $(location workload.c) -o $@",
+    toolchains = ["@rules_cc//cc:current_cc_toolchain"],
     visibility = ["//visibility:public"],
 )
 

@@ -18,7 +18,7 @@ typedef struct x3d_remote_scene {
     sulfur_scene_document *document;
 } x3d_remote_scene;
 
-void x3d_remote_http_config(sulfur_http_configuration *config);
+void x3d_remote_http_config(sulfur_http_configuration *config, const char *location);
 sulfur_status x3d_remote_open(x3d_remote_scene *scene, const char *url);
 void x3d_remote_close(x3d_remote_scene *scene);
 
