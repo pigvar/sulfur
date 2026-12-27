@@ -375,3 +375,14 @@ cc_binary(
     deps = ["//:sulfur_animation", "//:sulfur_format_mesh", "//:sulfur_format_x3d_static_scene", "//:sulfur_graphics_scene"],
     target_compatible_with = ["@platforms//os:linux"],
 )
+
+cc_binary(
+    name = "image_benchmark",
+    srcs = ["image_bench.c", "image_inputs.c", "image_inputs.h"],
+    copts = ["-Wextra", "-Wpedantic", "-Werror"],
+    linkopts = select({
+        "@platforms//os:windows": [],
+        "//conditions:default": ["-lm"],
+    }),
+    deps = ["//:sulfur_format_image", "//:sulfur_platform", "@sulfur_libwebp//:webp_encode"],
+)

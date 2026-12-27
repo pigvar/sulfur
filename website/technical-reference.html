@@ -62,7 +62,10 @@
 </ul>
 </li>
 <li><a href="#scene-particles">Scene particles</a></li>
-<li><a href="#computational-benchmark-suite">Computational Benchmark Suite</a></li>
+<li><a href="#computational-benchmark-suite">Computational Benchmark Suite</a><ul>
+<li><a href="#image-decoding-benchmark">Image decoding benchmark</a></li>
+</ul>
+</li>
 <li><a href="#current-status">Current Status</a></li>
 <li><a href="#embedded-languages">Embedded languages</a><ul>
 <li><a href="#script-state">Script state</a></li>
@@ -1345,6 +1348,11 @@ The signed <code>phase-gap</code> field shows the median total minus the separat
 <p><code>mandelbrot</code> computes escape iteration counts on a half-open complex-plane rectangle. <code>--min-x</code>, <code>--max-x</code>, <code>--min-y</code>, and <code>--max-y</code> set its bounds; <code>--iterations</code> sets the escape limit. The default rectangle is <code>[-2, 1) × [-1.5, 1.5)</code>. Raw Vulkan and Sulfur Compute use the same shader, and Sulfur Math distributes independent output rows automatically when acceleration is beneficial.</p>
 <p><code>solar</code> reuses the existing N-body engine for repeated orbital updates in astronomical units, years, and solar masses. It initializes a central star, eight planets at representative orbital radii and masses, and additional low-mass bodies. The benchmark reports trajectory agreement with its native reference plus relative energy and angular-momentum drift. Its GPU backends keep positions and velocities device-resident between dependent time steps.</p>
 <p>For <code>sorting</code>, <code>gravity</code>, and <code>convolution</code>, <code>raw-vulkan</code> and <code>sulfur-compute</code> use single-submission batched command buffers with compute memory barriers between dependent stages so framework overhead is measured separately from batching and specialized hardware acceleration. Use <code>--sort-algo auto|radix|radix4|bitonic</code> to select between equivalent 8-bit parallel GPU radix (default for <code>auto</code>), 4-bit parallel GPU radix, and GPU bitonic sorting for <code>raw-vulkan</code> and <code>sulfur-compute</code>, while <code>sulfur-math</code> always exercises automatic public <code>&lt;sulfur/math.h&gt;</code> selection. Both console and JSON output report extended Sulfur Math diagnostics (submissions, dispatches, barriers, upload/readback/cross-device bytes, residency, selected variant, and exclusion reasons) alongside sorting stage diagnostics, distinguishing <code>unavailable</code>/<code>null</code> from <code>0.00ms</code>.</p>
+<h3 id="image-decoding-benchmark">Image decoding benchmark</h3>
+<p><code>//benchmarks:image_benchmark</code> measures the shared image decoder for PNG, JPEG, WebP, KTX2, BMP, PNM and HDR at 1024 × 1024 and 1920 × 1080. It generates its inputs, and prints the median decode time and a hash of the decoded pixels. Compare the hashes to confirm that a change keeps the same pixels. Use <code>--only NAME</code> for the inputs whose name contains that text, <code>--save DIRECTORY</code> to write the inputs to files, and file arguments to measure your own images.</p>
+<div class="codehilite"><pre><span></span><code>bazel<span class="w"> </span>run<span class="w"> </span>--config<span class="o">=</span>release<span class="w"> </span>//benchmarks:image_benchmark<span class="w"> </span>--<span class="w"> </span>--repeat<span class="w"> </span><span class="m">15</span>
+</code></pre></div>
+
 <h2 id="current-status">Current Status</h2>
 <p>Bazel is the sole supported build system. Device discovery, logical devices, buffers, transfers, compute execution, the adaptive scheduler (with partial reduction collection and halo-enabled partitioning), the mathematics library, the standalone computational benchmark suite, unit tests, integration tests and all examples are registered as native Bazel targets. Bazel tests rerun instead of reusing cached results, so integration results reflect the current device environment.</p>
 <p>Graphics provides Vulkan presentation, 2D primitives, blending, and TrueType text for native Linux Wayland windows. Input supports Wayland keyboard, pointer, and touch through Windowing and application-provided devices for headless use. UI provides buttons, checkboxes, sliders, and SVG skins. Verification availability depends on the local Vulkan implementation and validation layers.</p>

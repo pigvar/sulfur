@@ -687,30 +687,92 @@ sulfur_status sulfur_image_create_packed_u32(uint32_t width, uint32_t height, un
 #define ZSTD_STATIC_LINKING_ONLY
 #include <zstd.h>
 
+static void write_le32(uint8_t *p, uint32_t value)
+{
+    p[0] = (uint8_t)value;
+    p[1] = (uint8_t)(value >> 8U);
+    p[2] = (uint8_t)(value >> 16U);
+    p[3] = (uint8_t)(value >> 24U);
+}
+
+static uint32_t swap_red_blue(uint32_t pixel)
+{
+    return (pixel & 0xff00ff00U) | (pixel & 255U) << 16U | ((pixel >> 16U) & 255U);
+}
+
+static void image_expand_rgb(uint8_t *restrict rgba, const uint8_t *restrict rgb, size_t width)
+{
+    for (size_t x = 0U; x < width; ++x) {
+        rgba[4U * x] = rgb[3U * x];
+        rgba[4U * x + 1U] = rgb[3U * x + 1U];
+        rgba[4U * x + 2U] = rgb[3U * x + 2U];
+        rgba[4U * x + 3U] = 255U;
+    }
+}
+
+static void image_expand_gray(uint8_t *restrict rgba, const uint8_t *restrict gray, size_t width)
+{
+    for (size_t x = 0U; x < width; ++x) {
+        write_le32(rgba + 4U * x, gray[x] * 0x010101U | 0xff000000U);
+    }
+}
+
 static uint32_t read_be32(const uint8_t *p)
 {
     return ((uint32_t)p[0] << 24U) | ((uint32_t)p[1] << 16U) |
            ((uint32_t)p[2] << 8U) | (uint32_t)p[3];
 }
 
+static uint64_t read_le64(const uint8_t *p)
+{
+    return (uint64_t)p[0] | (uint64_t)p[1] << 8U | (uint64_t)p[2] << 16U | (uint64_t)p[3] << 24U |
+        (uint64_t)p[4] << 32U | (uint64_t)p[5] << 40U | (uint64_t)p[6] << 48U | (uint64_t)p[7] << 56U;
+}
+
+/* bit_buf reads ahead of the bits consumed so far. Bits above bit_count are either zero or the stream's next bits. */
 typedef struct deflate_bits {
     const uint8_t *data;
     size_t size;
     size_t byte_pos;
-    uint32_t bit_buf;
+    uint64_t bit_buf;
     unsigned bit_count;
 } deflate_bits;
 
-static bool bits_ensure(deflate_bits *b, unsigned n)
+/* Leaves at least 56 bits available, or every bit that remains in the stream. */
+static inline void bits_refill(deflate_bits *b)
 {
-    while (b->bit_count < n) {
-        if (b->byte_pos >= b->size) {
-            return false;
-        }
-        b->bit_buf |= (uint32_t)b->data[b->byte_pos++] << b->bit_count;
+    if (b->size - b->byte_pos >= 8U) {
+        b->bit_buf |= read_le64(b->data + b->byte_pos) << b->bit_count;
+        b->byte_pos += (63U - b->bit_count) >> 3U;
+        b->bit_count |= 56U;
+        return;
+    }
+    while (b->bit_count < 56U && b->byte_pos < b->size) {
+        b->bit_buf |= (uint64_t)b->data[b->byte_pos++] << b->bit_count;
         b->bit_count += 8U;
     }
-    return true;
+}
+
+static inline bool bits_ensure(deflate_bits *b, unsigned n)
+{
+    if (b->bit_count < n) {
+        bits_refill(b);
+    }
+    return b->bit_count >= n;
+}
+
+static inline void bits_skip(deflate_bits *b, unsigned n)
+{
+    b->bit_buf >>= n;
+    b->bit_count -= n;
+}
+
+/* Drops the rest of the current byte and returns the whole bytes that were read ahead. */
+static void bits_align(deflate_bits *b)
+{
+    b->byte_pos -= b->bit_count / 8U;
+    b->bit_buf = 0U;
+    b->bit_count = 0U;
 }
 
 static bool bits_read(deflate_bits *b, unsigned n, uint32_t *out)
@@ -722,21 +784,37 @@ static bool bits_read(deflate_bits *b, unsigned n, uint32_t *out)
     if (!bits_ensure(b, n)) {
         return false;
     }
-    *out = b->bit_buf & ((1U << n) - 1U);
-    b->bit_buf >>= n;
-    b->bit_count -= n;
+    *out = (uint32_t)b->bit_buf & ((1U << n) - 1U);
+    bits_skip(b, n);
     return true;
 }
 
+enum { HUFF_FAST_BITS = 10, HUFF_MAX_BITS = 16 };
+
+typedef struct huff_index {
+    uint32_t fast[1U << HUFF_FAST_BITS]; /* symbol << 8 | length, or 0 for longer and unused codes. */
+    uint32_t limits[HUFF_MAX_BITS + 2U]; /* First code past each length, left-aligned to HUFF_MAX_BITS. */
+    uint32_t offsets[HUFF_MAX_BITS + 1U]; /* Added to a code to find its symbol, modulo 2^32. */
+    unsigned max_bits;
+} huff_index;
+
 typedef struct huff_table {
-    uint16_t counts[16];
+    huff_index index;
     uint16_t symbols[288];
 } huff_table;
 
-static bool huff_build_codes(uint16_t *counts, uint16_t *symbols, unsigned max_bits, const uint8_t *lengths,
+static unsigned reverse_code(unsigned code)
+{
+    code = (code & 0x5555U) << 1U | ((code >> 1U) & 0x5555U);
+    code = (code & 0x3333U) << 2U | ((code >> 2U) & 0x3333U);
+    code = (code & 0x0f0fU) << 4U | ((code >> 4U) & 0x0f0fU);
+    return (code & 0x00ffU) << 8U | code >> 8U;
+}
+
+static bool huff_build_codes(huff_index *index, uint16_t *symbols, unsigned max_bits, const uint8_t *lengths,
     size_t num_syms, bool allow_single, bool allow_empty)
 {
-    memset(counts, 0, (max_bits + 1) * sizeof(*counts));
+    uint16_t counts[HUFF_MAX_BITS + 1U] = {0};
     for (size_t i = 0U; i < num_syms; ++i) {
         if (lengths[i] > max_bits) {
             return false;
@@ -753,7 +831,11 @@ static bool huff_build_codes(uint16_t *counts, uint16_t *symbols, unsigned max_b
             return false;
         }
         offsets[bits] = (uint16_t)(offsets[bits - 1U] + counts[bits - 1U]);
+        index->limits[bits] = (code + counts[bits]) << (HUFF_MAX_BITS - bits);
+        index->offsets[bits] = offsets[bits] - code;
     }
+    index->limits[max_bits + 1U] = UINT32_MAX;
+    index->max_bits = max_bits;
     if (code + counts[max_bits] != (1U << max_bits)) {
         size_t symbol_count = (size_t)offsets[max_bits] + counts[max_bits];
         if (!(allow_single && symbol_count == 1U && counts[1] == 1U) &&
@@ -767,41 +849,185 @@ static bool huff_build_codes(uint16_t *counts, uint16_t *symbols, unsigned max_b
             symbols[offsets[len]++] = (uint16_t)i;
         }
     }
+    memset(index->fast, 0, sizeof(index->fast));
+    code = 0U;
+    size_t position = 0U;
+    for (unsigned bits = 1U; bits <= max_bits && bits <= HUFF_FAST_BITS; ++bits, code <<= 1U) {
+        for (unsigned i = 0U; i < counts[bits]; ++i, ++code) {
+            const uint32_t entry = (uint32_t)symbols[position++] << 8U | bits;
+            for (size_t j = reverse_code(code) >> (HUFF_MAX_BITS - bits); j < sizeof(index->fast) / sizeof(*index->fast); j += (size_t)1U << bits) {
+                index->fast[j] = entry;
+            }
+        }
+    }
     return true;
 }
 
 static bool huff_build(huff_table *h, const uint8_t *lengths, size_t num_syms, bool allow_single, bool allow_empty)
 {
-    return huff_build_codes(h->counts, h->symbols, 15, lengths, num_syms, allow_single, allow_empty);
+    return huff_build_codes(&h->index, h->symbols, 15, lengths, num_syms, allow_single, allow_empty);
 }
 
-static bool huff_decode_codes(deflate_bits *b, const uint16_t *counts, const uint16_t *symbols,
-    unsigned max_bits, uint16_t *sym)
+static bool huff_decode_long(deflate_bits *b, const huff_index *index, const uint16_t *symbols, uint32_t *sym)
 {
-    unsigned code = 0U;
-    unsigned first = 0U;
-    unsigned index = 0U;
-    for (unsigned len = 1U; len <= max_bits; ++len) {
-        uint32_t bit = 0U;
-        if (!bits_read(b, 1U, &bit)) {
-            return false;
-        }
-        code |= bit;
-        unsigned count = counts[len];
-        if (code < first + count) {
-            *sym = symbols[index + (code - first)];
-            return true;
-        }
-        index += count;
-        first = (first + count) << 1U;
-        code <<= 1U;
+    const uint32_t code = reverse_code((unsigned)b->bit_buf & 0xffffU);
+    unsigned length = 1U;
+    while (code >= index->limits[length]) {
+        ++length;
     }
-    return false;
+    if (length > index->max_bits || length > b->bit_count) {
+        return false;
+    }
+    *sym = symbols[(code >> (HUFF_MAX_BITS - length)) + index->offsets[length]];
+    bits_skip(b, length);
+    return true;
 }
 
-static bool huff_decode(deflate_bits *b, const huff_table *h, uint16_t *sym)
+/* The caller has refilled the bits, so fewer than HUFF_MAX_BITS means the stream is ending. */
+static inline bool huff_decode_ready(deflate_bits *b, const huff_index *index, const uint16_t *symbols, uint32_t *sym)
 {
-    return huff_decode_codes(b, h->counts, h->symbols, 15, sym);
+    const uint32_t entry = index->fast[b->bit_buf & ((1U << HUFF_FAST_BITS) - 1U)];
+    const unsigned length = entry & 255U;
+    if (entry == 0U) {
+        return huff_decode_long(b, index, symbols, sym);
+    }
+    if (length > b->bit_count) {
+        return false;
+    }
+    *sym = entry >> 8U;
+    bits_skip(b, length);
+    return true;
+}
+
+static bool huff_decode(deflate_bits *b, const huff_index *index, const uint16_t *symbols, uint16_t *sym)
+{
+    uint32_t symbol;
+    (void)bits_ensure(b, HUFF_MAX_BITS);
+    if (!huff_decode_ready(b, index, symbols, &symbol)) {
+        return false;
+    }
+    *sym = (uint16_t)symbol;
+    return true;
+}
+
+/* Copies a match that may overlap itself. Writes past it, but only below capacity. */
+static inline void inflate_copy(uint8_t *out, size_t distance, size_t length, size_t capacity)
+{
+    enum { CHUNK = 16 };
+    const uint8_t *source = out - distance;
+    if (capacity < length + CHUNK) {
+        for (size_t i = 0U; i < length; ++i) out[i] = source[i];
+        return;
+    }
+    size_t copied = 0U;
+    if (distance < CHUNK) {
+        for (; copied < CHUNK; ++copied) out[copied] = source[copied];
+        /* Any whole number of periods back holds the same bytes. */
+        source = out - (CHUNK + distance - 1U) / distance * distance;
+    }
+    for (; copied < length; copied += CHUNK) memcpy(out + copied, source + copied, CHUNK);
+}
+
+static sulfur_status inflate_codes(deflate_bits *stream, const huff_table *literals, const huff_table *distances,
+    size_t window_size, uint8_t *dst, size_t dst_cap, size_t *position, const asset_deadline *deadline)
+{
+    static const uint16_t len_base[29] = {
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+        35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
+    };
+    static const uint8_t len_extra[29] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+        3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
+    };
+    static const uint16_t dist_base[30] = {
+        1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+        257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
+        8193, 12289, 16385, 24577
+    };
+    static const uint8_t dist_extra[30] = {
+        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+        7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
+    };
+    deflate_bits bits = *stream;
+    size_t out_pos = *position;
+    unsigned work = 0U;
+    for (;;) {
+        if (deadline != NULL && (++work & 1023U) == 0U) {
+            const sulfur_status interrupted = asset_deadline_status(deadline);
+            if (interrupted != SULFUR_STATUS_SUCCESS) return interrupted;
+        }
+        bits_refill(&bits);
+        uint32_t sym;
+        /* One refill holds three codes of up to 15 bits. */
+        for (unsigned i = 0U;; ++i) {
+            if (!huff_decode_ready(&bits, &literals->index, literals->symbols, &sym)) {
+                return SULFUR_STATUS_INVALID_ARGUMENT;
+            }
+            if (sym >= 256U) break;
+            if (out_pos >= dst_cap) {
+                return SULFUR_STATUS_INVALID_RANGE;
+            }
+            dst[out_pos++] = (uint8_t)sym;
+            if (i == 2U) break;
+        }
+        if (sym < 256U) continue;
+        if (sym == 256U) break;
+        if (sym > 285U) {
+            return SULFUR_STATUS_INVALID_ARGUMENT;
+        }
+        bits_refill(&bits);
+        const unsigned length_bits = len_extra[sym - 257U];
+        const size_t length = len_base[sym - 257U] + ((size_t)bits.bit_buf & ((1U << length_bits) - 1U));
+        if (length_bits > bits.bit_count) {
+            return SULFUR_STATUS_INVALID_ARGUMENT;
+        }
+        bits_skip(&bits, length_bits);
+        if (!huff_decode_ready(&bits, &distances->index, distances->symbols, &sym) || sym >= 30U) {
+            return SULFUR_STATUS_INVALID_ARGUMENT;
+        }
+        const unsigned distance_bits = dist_extra[sym];
+        const size_t distance = dist_base[sym] + ((size_t)bits.bit_buf & ((1U << distance_bits) - 1U));
+        if (distance_bits > bits.bit_count) {
+            return SULFUR_STATUS_INVALID_ARGUMENT;
+        }
+        bits_skip(&bits, distance_bits);
+        if (distance > window_size || distance > out_pos || length > dst_cap - out_pos) {
+            return SULFUR_STATUS_INVALID_ARGUMENT;
+        }
+        inflate_copy(dst + out_pos, distance, length, dst_cap - out_pos);
+        out_pos += length;
+    }
+    *stream = bits;
+    *position = out_pos;
+    return SULFUR_STATUS_SUCCESS;
+}
+
+static void adler_update(uint32_t sums[2], const uint8_t *bytes, size_t size)
+{
+    /* The largest number of bytes whose sums cannot overflow before they are reduced. */
+    enum { STEP = 16, BLOCK = 5552 };
+    uint32_t a = sums[0], b = sums[1];
+    while (size != 0U) {
+        size_t count = size < BLOCK ? size : BLOCK;
+        size -= count;
+        for (; count >= STEP; count -= STEP, bytes += STEP) {
+            uint16_t sum = 0U, weighted = 0U;
+            for (unsigned i = 0U; i < STEP; ++i) {
+                sum = (uint16_t)(sum + bytes[i]);
+                weighted = (uint16_t)(weighted + (STEP - i) * bytes[i]);
+            }
+            b += STEP * a + weighted;
+            a += sum;
+        }
+        for (; count != 0U; --count) {
+            a += *bytes++;
+            b += a;
+        }
+        a %= 65521U;
+        b %= 65521U;
+    }
+    sums[0] = a;
+    sums[1] = b;
 }
 
 static sulfur_status zlib_inflate(const uint8_t *src, size_t src_len,
@@ -822,29 +1048,11 @@ static sulfur_status zlib_inflate(const uint8_t *src, size_t src_len,
     size_t window_size = (size_t)1U << ((cmf >> 4U) + 8U);
     size_t out_pos = 0U;
 
-    static const uint16_t len_base[29] = {
-        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
-        35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
-    };
-    static const uint8_t len_extra[29] = {
-        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
-        3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
-    };
-    static const uint16_t dist_base[30] = {
-        1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
-        257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
-        8193, 12289, 16385, 24577
-    };
-    static const uint8_t dist_extra[30] = {
-        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
-        7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
-    };
     static const uint8_t clen_order[19] = {
         16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15
     };
 
     uint32_t bfinal = 0U;
-    size_t work = 0;
     do {
         const sulfur_status interrupted = asset_deadline_status(deadline);
         if (interrupted != SULFUR_STATUS_SUCCESS) return interrupted;
@@ -853,8 +1061,7 @@ static sulfur_status zlib_inflate(const uint8_t *src, size_t src_len,
             return SULFUR_STATUS_INVALID_ARGUMENT;
         }
         if (btype == 0U) {
-            bits.bit_buf = 0U;
-            bits.bit_count = 0U;
+            bits_align(&bits);
             if (bits.size - bits.byte_pos < 4U) {
                 return SULFUR_STATUS_INVALID_ARGUMENT;
             }
@@ -915,7 +1122,7 @@ static sulfur_status zlib_inflate(const uint8_t *src, size_t src_len,
                 uint32_t idx = 0U;
                 while (idx < total_codes) {
                     uint16_t s = 0U;
-                    if (!huff_decode(&bits, &code_huff, &s)) {
+                    if (!huff_decode(&bits, &code_huff.index, code_huff.symbols, &s)) {
                         return SULFUR_STATUS_INVALID_ARGUMENT;
                     }
                     if (s < 16U) {
@@ -955,67 +1162,24 @@ static sulfur_status zlib_inflate(const uint8_t *src, size_t src_len,
                     return SULFUR_STATUS_INVALID_ARGUMENT;
                 }
             }
-            for (;;) {
-                if (deadline != NULL && (++work & 4095U) == 0U) {
-                    const sulfur_status interrupted = asset_deadline_status(deadline);
-                    if (interrupted != SULFUR_STATUS_SUCCESS) return interrupted;
-                }
-                uint16_t sym = 0U;
-                if (!huff_decode(&bits, &lit_huff, &sym)) {
-                    return SULFUR_STATUS_INVALID_ARGUMENT;
-                }
-                if (sym < 256U) {
-                    if (out_pos >= dst_cap) {
-                        return SULFUR_STATUS_INVALID_RANGE;
-                    }
-                    dst[out_pos++] = (uint8_t)sym;
-                } else if (sym == 256U) {
-                    break;
-                } else if (sym <= 285U) {
-                    uint32_t extra = 0U;
-                    if (!bits_read(&bits, len_extra[sym - 257U], &extra)) {
-                        return SULFUR_STATUS_INVALID_ARGUMENT;
-                    }
-                    size_t length = (size_t)len_base[sym - 257U] + extra;
-                    uint16_t dsym = 0U;
-                    if (!huff_decode(&bits, &dist_huff, &dsym) || dsym >= 30U) {
-                        return SULFUR_STATUS_INVALID_ARGUMENT;
-                    }
-                    uint32_t dextra = 0U;
-                    if (!bits_read(&bits, dist_extra[dsym], &dextra)) {
-                        return SULFUR_STATUS_INVALID_ARGUMENT;
-                    }
-                    size_t distance = (size_t)dist_base[dsym] + dextra;
-                    if (distance > window_size || distance > out_pos ||
-                        length > dst_cap - out_pos) {
-                        return SULFUR_STATUS_INVALID_ARGUMENT;
-                    }
-                    for (size_t k = 0U; k < length; ++k) {
-                        dst[out_pos] = dst[out_pos - distance];
-                        ++out_pos;
-                    }
-                } else {
-                    return SULFUR_STATUS_INVALID_ARGUMENT;
-                }
-            }
+            const sulfur_status status = inflate_codes(&bits, &lit_huff, &dist_huff, window_size, dst, dst_cap, &out_pos, deadline);
+            if (status != SULFUR_STATUS_SUCCESS) return status;
         } else {
             return SULFUR_STATUS_INVALID_ARGUMENT;
         }
     } while (bfinal == 0U);
 
+    bits_align(&bits);
     if (bits.byte_pos != bits.size) {
         return SULFUR_STATUS_INVALID_ARGUMENT;
     }
-    uint32_t s1 = 1U, s2 = 0U;
-    for (size_t i = 0U; i < out_pos; ++i) {
-        if (deadline != NULL && (i & 65535U) == 0U) {
-            const sulfur_status interrupted = asset_deadline_status(deadline);
-            if (interrupted != SULFUR_STATUS_SUCCESS) return interrupted;
-        }
-        s1 = (s1 + dst[i]) % 65521U;
-        s2 = (s2 + s1) % 65521U;
+    uint32_t sums[2] = {1U, 0U};
+    for (size_t i = 0U; i < out_pos; i += 65536U) {
+        const sulfur_status interrupted = asset_deadline_status(deadline);
+        if (interrupted != SULFUR_STATUS_SUCCESS) return interrupted;
+        adler_update(sums, dst + i, out_pos - i < 65536U ? out_pos - i : 65536U);
     }
-    if (((s2 << 16U) | s1) != read_be32(&src[src_len - 4U])) {
+    if ((sums[1] << 16U | sums[0]) != read_be32(&src[src_len - 4U])) {
         return SULFUR_STATUS_INVALID_ARGUMENT;
     }
     *dst_len_out = out_pos;
@@ -1024,23 +1188,42 @@ static sulfur_status zlib_inflate(const uint8_t *src, size_t src_len,
 
 static uint8_t paeth_predictor(int a, int b, int c)
 {
-    int p = a + b - c;
-    int pa = abs(p - a);
-    int pb = abs(p - b);
-    int pc = abs(p - c);
-    if (pa <= pb && pa <= pc) return (uint8_t)a;
-    if (pb <= pc) return (uint8_t)b;
-    return (uint8_t)c;
+    const int left = b - c, above = a - c;
+    const int pa = abs(left), pb = abs(above), pc = abs(left + above);
+    const int nearest = pb <= pc ? b : c;
+    return (uint8_t)(pa <= pb && pa <= pc ? a : nearest);
 }
 
-static uint32_t png_crc(const uint8_t *bytes, size_t size)
+enum { CRC_TABLES = 8 };
+
+static void png_crc_tables(uint32_t tables[CRC_TABLES][256])
 {
-    uint32_t crc = UINT32_MAX;
-    for (size_t i = 0U; i < size; ++i) {
-        crc ^= bytes[i];
+    for (uint32_t i = 0U; i < 256U; ++i) {
+        uint32_t crc = i;
         for (unsigned bit = 0U; bit < 8U; ++bit) {
             crc = (crc >> 1U) ^ ((crc & 1U) != 0U ? 0xedb88320U : 0U);
         }
+        tables[0][i] = crc;
+    }
+    for (unsigned t = 1U; t < CRC_TABLES; ++t) {
+        for (unsigned i = 0U; i < 256U; ++i) {
+            tables[t][i] = tables[t - 1U][i] >> 8U ^ tables[0][tables[t - 1U][i] & 255U];
+        }
+    }
+}
+
+static uint32_t png_crc(const uint32_t tables[CRC_TABLES][256], const uint8_t *bytes, size_t size)
+{
+    uint32_t crc = UINT32_MAX;
+    for (; size >= 8U; size -= 8U, bytes += 8U) {
+        const uint64_t word = read_le64(bytes) ^ crc;
+        crc = 0U;
+        for (unsigned i = 0U; i < 8U; ++i) {
+            crc ^= tables[7U - i][(word >> (8U * i)) & 255U];
+        }
+    }
+    for (; size != 0U; --size) {
+        crc = crc >> 8U ^ tables[0][(crc ^ *bytes++) & 255U];
     }
     return ~crc;
 }
@@ -1129,25 +1312,85 @@ static bool png_color_matrix(const uint32_t coordinates[8], double matrix[3][3])
     return true;
 }
 
-static void png_write_rgb(uint8_t *output, const uint16_t color[3], uint32_t maximum,
-    double gamma, const double (*matrix)[3])
+/* Color conversion for samples up to maximum. The tables are optional and only save calls to pow. */
+typedef struct png_color {
+    uint32_t maximum;
+    double gamma;
+    const double (*matrix)[3];
+    double *linear;
+    uint8_t *encoded;
+} png_color;
+
+/* No rounding boundary of the sRGB curve is within 1e-8 of a multiple of 1 / ENCODED_STEPS, so a step whose ends
+   encode to the same byte encodes to that byte throughout. */
+enum { ENCODED_STEPS = 16384 };
+
+static double png_linear(const png_color *color, uint32_t sample)
 {
-    if (gamma == 0.0 && matrix == NULL) {
+    const double value = (double)sample / color->maximum;
+    return color->gamma != 0.0 ? pow(value, 1.0 / color->gamma) : image_srgb_to_linear(value);
+}
+
+static uint8_t png_encode(double linear)
+{
+    return (uint8_t)lround(255.0 * image_linear_to_srgb(linear));
+}
+
+static void png_color_tables(png_color *color, uint64_t pixels, size_t available)
+{
+    const size_t samples = (size_t)color->maximum + 1U;
+    const size_t linear = color->matrix != NULL ? samples : 0U;
+    const size_t encoded = color->matrix != NULL ? (size_t)ENCODED_STEPS + 1U : samples;
+    if ((color->gamma == 0.0 && color->matrix == NULL) || pixels < linear + encoded ||
+        available < linear * sizeof(double) + encoded) {
+        return;
+    }
+    double *tables = malloc(linear * sizeof(double) + encoded);
+    if (tables == NULL) {
+        return;
+    }
+    color->linear = tables;
+    color->encoded = (uint8_t *)(tables + linear);
+    for (size_t i = 0U; i < linear; ++i) {
+        tables[i] = png_linear(color, (uint32_t)i);
+    }
+    for (size_t i = 0U; i < encoded; ++i) {
+        color->encoded[i] = png_encode(color->matrix != NULL ? (double)i / ENCODED_STEPS :
+            fmin(1.0, fmax(0.0, png_linear(color, (uint32_t)i))));
+    }
+}
+
+static void png_write_rgb(uint8_t *output, const uint16_t samples[3], const png_color *color)
+{
+    if (color->gamma == 0.0 && color->matrix == NULL) {
         for (size_t c = 0U; c < 3U; ++c) {
-            output[c] = (uint8_t)(((uint32_t)color[c] * 255U + maximum / 2U) / maximum);
+            output[c] = (uint8_t)(((uint32_t)samples[c] * 255U + color->maximum / 2U) / color->maximum);
+        }
+        return;
+    }
+    if (color->matrix == NULL && color->encoded != NULL) {
+        for (size_t c = 0U; c < 3U; ++c) {
+            output[c] = color->encoded[samples[c]];
         }
         return;
     }
     double linear[3];
     for (size_t c = 0U; c < 3U; ++c) {
-        const double value = (double)color[c] / maximum;
-        linear[c] = gamma != 0.0 ? pow(value, 1.0 / gamma) : image_srgb_to_linear(value);
+        linear[c] = color->linear != NULL ? color->linear[samples[c]] : png_linear(color, samples[c]);
     }
     for (size_t c = 0U; c < 3U; ++c) {
+        const double (*matrix)[3] = color->matrix;
         const double value = matrix != NULL ? matrix[c][0] * linear[0] + matrix[c][1] * linear[1] +
             matrix[c][2] * linear[2] : linear[c];
-        const double clamped = fmin(1.0, fmax(0.0, value));
-        output[c] = (uint8_t)lround(255.0 * image_linear_to_srgb(clamped));
+        const double clamped = value > 0.0 ? value < 1.0 ? value : 1.0 : 0.0;
+        if (color->encoded != NULL) {
+            const size_t step = (size_t)(clamped * ENCODED_STEPS);
+            if (step == ENCODED_STEPS || color->encoded[step] == color->encoded[step + 1U]) {
+                output[c] = color->encoded[step];
+                continue;
+            }
+        }
+        output[c] = png_encode(clamped);
     }
 }
 
@@ -1179,6 +1422,8 @@ static sulfur_status png_chunks(const uint8_t *bytes, size_t size, const sulfur_
     png_decoder *png, size_t *idat_length, const asset_deadline *deadline)
 {
     bool header = false, data = false, ended_data = false;
+    uint32_t crc_tables[CRC_TABLES][256];
+    png_crc_tables(crc_tables);
     size_t pos = 8U;
     while (size - pos >= 12U) {
         const sulfur_status interrupted = asset_deadline_status(deadline);
@@ -1187,7 +1432,7 @@ static sulfur_status png_chunks(const uint8_t *bytes, size_t size, const sulfur_
         const uint8_t *type = bytes + pos + 4U;
         const uint8_t *chunk = type + 4U;
         if (length > INT32_MAX || length > size - pos - 12U || !png_chunk_type_valid(type) ||
-            png_crc(type, (size_t)length + 4U) != read_be32(chunk + length) ||
+            png_crc(crc_tables, type, (size_t)length + 4U) != read_be32(chunk + length) ||
             (!header && memcmp(type, "IHDR", 4U) != 0)) {
             return SULFUR_STATUS_INVALID_ARGUMENT;
         }
@@ -1312,57 +1557,83 @@ static uint16_t png_sample(const uint8_t *row, size_t sample, uint8_t depth)
     return (uint16_t)((row[bit / 8U] >> (8U - depth - (unsigned)(bit % 8U))) & ((1U << depth) - 1U));
 }
 
-static sulfur_status png_unfilter(uint8_t *current, const uint8_t *previous, size_t length,
+static inline void png_unfilter_left(uint8_t *restrict current, const uint8_t *restrict previous, size_t length,
+    size_t pixel_bytes, uint8_t filter)
+{
+    int left[8] = {0}, diagonal[8] = {0};
+    for (size_t x = 0U; x < length; x += pixel_bytes) {
+        for (size_t c = 0U; c < pixel_bytes; ++c) {
+            const int above = previous != NULL ? previous[x + c] : 0;
+            const int predictor = filter == 1U ? left[c] : filter == 3U ? (left[c] + above) / 2 :
+                paeth_predictor(left[c], above, diagonal[c]);
+            current[x + c] = (uint8_t)(current[x + c] + predictor);
+            left[c] = current[x + c];
+            diagonal[c] = above;
+        }
+    }
+}
+
+static sulfur_status png_unfilter(uint8_t *restrict current, const uint8_t *restrict previous, size_t length,
     size_t pixel_bytes, uint8_t filter)
 {
     if (filter > 4U) {
         return SULFUR_STATUS_INVALID_ARGUMENT;
     }
-    if (filter == 0U) {
-        return SULFUR_STATUS_SUCCESS;
-    }
-    for (size_t x = 0U; x < length; ++x) {
-        const int left = x >= pixel_bytes ? current[x - pixel_bytes] : 0;
-        const int above = previous != NULL ? previous[x] : 0;
-        const int diagonal = previous != NULL && x >= pixel_bytes ? previous[x - pixel_bytes] : 0;
-        const int predictor = filter == 1U ? left : filter == 2U ? above :
-            filter == 3U ? (left + above) / 2 : paeth_predictor(left, above, diagonal);
-        current[x] = (uint8_t)(current[x] + predictor);
+    if (filter == 2U) {
+        for (size_t x = 0U; x < length && previous != NULL; ++x) {
+            current[x] = (uint8_t)(current[x] + previous[x]);
+        }
+    } else if (filter != 0U) {
+        /* A constant pixel size and filter let the compiler unroll the loop over channels. */
+        if (pixel_bytes == 4U && filter == 4U && previous != NULL) {
+            png_unfilter_left(current, previous, length, 4U, 4U);
+        } else if (pixel_bytes == 3U && filter == 4U && previous != NULL) {
+            png_unfilter_left(current, previous, length, 3U, 4U);
+        } else if (pixel_bytes == 4U && filter == 3U && previous != NULL) {
+            png_unfilter_left(current, previous, length, 4U, 3U);
+        } else if (pixel_bytes == 3U && filter == 3U && previous != NULL) {
+            png_unfilter_left(current, previous, length, 3U, 3U);
+        } else if (pixel_bytes == 4U && filter == 1U) {
+            png_unfilter_left(current, NULL, length, 4U, 1U);
+        } else if (pixel_bytes == 3U && filter == 1U) {
+            png_unfilter_left(current, NULL, length, 3U, 1U);
+        } else {
+            png_unfilter_left(current, previous, length, pixel_bytes, filter);
+        }
     }
     return SULFUR_STATUS_SUCCESS;
 }
 
-static sulfur_status png_pixels(png_decoder *png, const png_pass *passes, size_t pass_count,
-    size_t channels, uint8_t *raw, const sulfur_image_limits *limits, const asset_deadline *deadline, sulfur_image *image)
+/* Rows of plain 8-bit samples, which need no conversion. */
+static void png_copy_row(uint8_t *restrict pixels, const uint8_t *restrict raw, size_t width, uint8_t type)
+{
+    switch (type) {
+    case 0U:
+        image_expand_gray(pixels, raw, width);
+        break;
+    case 2U:
+        image_expand_rgb(pixels, raw, width);
+        break;
+    case 4U:
+        for (size_t x = 0U; x < width; ++x) {
+            write_le32(pixels + 4U * x, raw[2U * x] * 0x010101U | (uint32_t)raw[2U * x + 1U] << 24U);
+        }
+        break;
+    default:
+        memcpy(pixels, raw, width * 4U);
+        break;
+    }
+}
+
+static sulfur_status png_rows(const png_decoder *png, const png_pass *passes, size_t pass_count, size_t channels,
+    uint8_t *raw, const png_color *color, const uint8_t (*source_palette)[4], const asset_deadline *deadline, sulfur_image *image)
 {
     const uint8_t type = png->info.color_type, depth = png->info.bit_depth;
     const bool grayscale = type == 0U || type == 4U;
-    const uint32_t maximum = (UINT32_C(1) << depth) - 1U;
-    const bool srgb = png->info.srgb || png->cicp_srgb;
-    const double gamma = srgb ? 0.0 : png->info.gamma;
-    double transform[3][3];
-    const double (*matrix)[3] = NULL;
-    if (!srgb && png->info.chromaticities && !grayscale) {
-        if (!png_color_matrix(png->chromaticities, transform)) {
-            return SULFUR_STATUS_INVALID_ARGUMENT;
-        }
-        matrix = transform;
-    }
-    if (limits->retain_png_samples && (gamma != 0.0 || matrix != NULL)) {
-        if (image->info.byte_count > limits->max_decoded_bytes / 2U) return SULFUR_STATUS_INVALID_RANGE;
-        image->data_pixels = malloc(image->info.byte_count);
-        if (image->data_pixels == NULL) return SULFUR_STATUS_ALLOCATION_FAILED;
-        image->info.has_separate_data = true;
-    }
-    uint8_t source_palette[sizeof(png->palette)];
-    if (image->data_pixels != NULL && type == 3U) {
-        memcpy(source_palette, png->palette, sizeof(source_palette));
-    }
-    for (size_t i = 0U; i < png->palette_count && type == 3U; ++i) {
-        uint8_t *entry = png->palette[i];
-        const uint16_t color[] = {entry[0], entry[1], entry[2]};
-        png_write_rgb(entry, color, 255U, gamma, matrix);
-    }
+    const bool plain = depth == 8U && type != 3U && !png->info.transparency_chunk &&
+        color->gamma == 0.0 && color->matrix == NULL;
+    const uint32_t maximum = color->maximum;
+    const png_color unconverted = {.maximum = maximum};
     for (size_t pass = 0U; pass < pass_count; ++pass) {
         const png_pass *layout = &passes[pass];
         if (layout->width == 0U || layout->height == 0U) {
@@ -1378,6 +1649,12 @@ static sulfur_status png_pixels(png_decoder *png, const png_pass *passes, size_t
                 return status;
             }
             const size_t row_start = (size_t)(layout->y + y * layout->step_y) * image->info.stride;
+            if (plain && layout->step_x == 1U) {
+                png_copy_row(image->pixels + row_start, raw, layout->width, type);
+                previous = raw;
+                raw += layout->row_bytes;
+                continue;
+            }
             for (uint32_t x = 0U; x < layout->width; ++x) {
                 const size_t offset = row_start + (size_t)(layout->x + x * layout->step_x) * 4U;
                 uint8_t *pixel = image->pixels + offset;
@@ -1389,20 +1666,20 @@ static sulfur_status png_pixels(png_decoder *png, const png_pass *passes, size_t
                         return SULFUR_STATUS_INVALID_ARGUMENT;
                     }
                     memcpy(pixel, png->palette[first], 4U);
-                    if (sample != NULL) memcpy(sample, source_palette + (size_t)first * 4U, 4U);
+                    if (sample != NULL) memcpy(sample, source_palette[first], 4U);
                     continue;
                 }
-                const uint16_t color[] = {first, grayscale ? first : png_sample(raw, index + 1U, depth),
+                const uint16_t samples[] = {first, grayscale ? first : png_sample(raw, index + 1U, depth),
                     grayscale ? first : png_sample(raw, index + 2U, depth)};
                 uint32_t alpha = png->info.alpha_channel ? png_sample(raw, index + channels - 1U, depth) : maximum;
                 if (png->info.transparency_chunk && (grayscale ? first == png->key[0] :
-                    color[0] == png->key[0] && color[1] == png->key[1] && color[2] == png->key[2])) {
+                    samples[0] == png->key[0] && samples[1] == png->key[1] && samples[2] == png->key[2])) {
                     alpha = 0U;
                 }
-                png_write_rgb(pixel, color, maximum, gamma, matrix);
+                png_write_rgb(pixel, samples, color);
                 pixel[3] = (uint8_t)((alpha * 255U + maximum / 2U) / maximum);
                 if (sample != NULL) {
-                    png_write_rgb(sample, color, maximum, 0.0, NULL);
+                    png_write_rgb(sample, samples, &unconverted);
                     sample[3] = pixel[3];
                 }
             }
@@ -1411,6 +1688,42 @@ static sulfur_status png_pixels(png_decoder *png, const png_pass *passes, size_t
         }
     }
     return SULFUR_STATUS_SUCCESS;
+}
+
+static sulfur_status png_pixels(png_decoder *png, const png_pass *passes, size_t pass_count,
+    size_t channels, uint8_t *raw, size_t raw_size, const sulfur_image_limits *limits, const asset_deadline *deadline, sulfur_image *image)
+{
+    const uint8_t type = png->info.color_type;
+    const bool srgb = png->info.srgb || png->cicp_srgb;
+    png_color color = {.maximum = type == 3U ? 255U : (UINT32_C(1) << png->info.bit_depth) - 1U,
+        .gamma = srgb ? 0.0 : png->info.gamma};
+    double transform[3][3];
+    if (!srgb && png->info.chromaticities && type != 0U && type != 4U) {
+        if (!png_color_matrix(png->chromaticities, transform)) {
+            return SULFUR_STATUS_INVALID_ARGUMENT;
+        }
+        color.matrix = transform;
+    }
+    if (limits->retain_png_samples && (color.gamma != 0.0 || color.matrix != NULL)) {
+        if (image->info.byte_count > limits->max_decoded_bytes / 2U) return SULFUR_STATUS_INVALID_RANGE;
+        image->data_pixels = malloc(image->info.byte_count);
+        if (image->data_pixels == NULL) return SULFUR_STATUS_ALLOCATION_FAILED;
+        image->info.has_separate_data = true;
+    }
+    uint8_t source_palette[256][4];
+    if (type == 3U) {
+        memcpy(source_palette, png->palette, sizeof(source_palette));
+        for (size_t i = 0U; i < png->palette_count; ++i) {
+            uint8_t *entry = png->palette[i];
+            const uint16_t samples[] = {entry[0], entry[1], entry[2]};
+            png_write_rgb(entry, samples, &color);
+        }
+    } else {
+        png_color_tables(&color, (uint64_t)png->width * png->height, limits->max_temporary_bytes - raw_size);
+    }
+    const sulfur_status status = png_rows(png, passes, pass_count, channels, raw, &color, source_palette, deadline, image);
+    free(color.linear);
+    return status;
 }
 
 static sulfur_status decode_png(const uint8_t *bytes, size_t size, const sulfur_image_limits *limits,
@@ -1484,7 +1797,7 @@ static sulfur_status decode_png(const uint8_t *bytes, size_t size, const sulfur_
         if (ignore_color_metadata) {
             png.info.srgb = true;
         }
-        status = png_pixels(&png, passes, pass_count, channels, raw, limits, deadline, *image);
+        status = png_pixels(&png, passes, pass_count, channels, raw, raw_size, limits, deadline, *image);
         if (status == SULFUR_STATUS_SUCCESS) {
             sulfur_image *decoded = *image;
             if (decoded->data_pixels != NULL &&
@@ -1546,12 +1859,17 @@ static sulfur_status decode_bmp(const uint8_t *bytes, size_t size,
         uint32_t src_y = top_down ? y : (height - 1U - y);
         const uint8_t *row = &bytes[pixel_offset + (size_t)src_y * row_stride];
         uint8_t *dst = &(*image)->pixels[(size_t)y * (size_t)width * 4U];
-        for (uint32_t x = 0U; x < width; ++x) {
-            const uint8_t *px = &row[(size_t)x * (bpp / 8U)];
-            dst[(size_t)x * 4U] = px[2];
-            dst[(size_t)x * 4U + 1U] = px[1];
-            dst[(size_t)x * 4U + 2U] = px[0];
-            dst[(size_t)x * 4U + 3U] = bpp == 32U ? px[3] : 255U;
+        if (bpp == 32U) {
+            for (size_t x = 0U; x < width; ++x) {
+                write_le32(dst + 4U * x, swap_red_blue(asset_read_le(row + 4U * x, 4U)));
+            }
+        } else {
+            for (size_t x = 0U; x < width; ++x) {
+                dst[4U * x] = row[3U * x + 2U];
+                dst[4U * x + 1U] = row[3U * x + 1U];
+                dst[4U * x + 2U] = row[3U * x];
+                dst[4U * x + 3U] = 255U;
+            }
         }
     }
     return SULFUR_STATUS_SUCCESS;
@@ -1629,16 +1947,10 @@ static sulfur_status decode_pnm(const uint8_t *bytes, size_t size,
     if (status != SULFUR_STATUS_SUCCESS) return status;
     const uint8_t *src = &bytes[pos];
     size_t count = (size_t)width * (size_t)height;
-    for (size_t i = 0U; i < count; ++i) {
-        uint8_t *dst = &(*image)->pixels[i * 4U];
-        if (channels == 3U) {
-            dst[0] = src[i * 3U];
-            dst[1] = src[i * 3U + 1U];
-            dst[2] = src[i * 3U + 2U];
-        } else {
-            dst[0] = dst[1] = dst[2] = src[i];
-        }
-        dst[3] = 255U;
+    if (channels == 3U) {
+        image_expand_rgb((*image)->pixels, src, count);
+    } else {
+        image_expand_gray((*image)->pixels, src, count);
     }
     return SULFUR_STATUS_SUCCESS;
 }
@@ -1677,6 +1989,7 @@ static bool hdr_resolution(const uint8_t *text, size_t length, unsigned axes[2],
     return text == end && axes[0] != axes[1];
 }
 
+/* Stores the four channels one after another, each width bytes long. */
 static bool hdr_scanline(const uint8_t *bytes, size_t size, size_t *position, uint32_t width, uint8_t *row)
 {
     if (size - *position < 4U) return false;
@@ -1691,8 +2004,11 @@ static bool hdr_scanline(const uint8_t *bytes, size_t size, size_t *position, ui
                 const unsigned count = packet > 128U ? packet - 128U : packet;
                 const unsigned wanted = packet > 128U ? 1U : count;
                 if (count == 0U || count > width - x || wanted > size - *position) return false;
-                for (unsigned j = 0U; j < count; ++j) {
-                    row[4U * (x + j) + channel] = bytes[*position + (packet > 128U ? 0U : j)];
+                uint8_t *samples = row + (size_t)channel * width + x;
+                if (packet > 128U) {
+                    memset(samples, bytes[*position], count);
+                } else {
+                    memcpy(samples, bytes + *position, count);
                 }
                 *position += wanted;
                 x += count;
@@ -1708,13 +2024,17 @@ static bool hdr_scanline(const uint8_t *bytes, size_t size, size_t *position, ui
                 if (x == 0U || shift >= 32U) return false;
                 const uint64_t count = (uint64_t)pixel[3] << shift;
                 if (count > width - x) return false;
-                for (uint64_t j = 0U; j < count; ++j) {
-                    memcpy(row + 4U * (x + j), row + 4U * (x - 1U), 4U);
+                for (size_t channel = 0U; channel < 4U; ++channel) {
+                    uint8_t *samples = row + channel * width + x;
+                    memset(samples, samples[-1], (size_t)count);
                 }
                 x += (uint32_t)count;
                 shift += 8U;
             } else {
-                memcpy(row + 4U * x++, pixel, 4U);
+                for (size_t channel = 0U; channel < 4U; ++channel) {
+                    row[channel * width + x] = pixel[channel];
+                }
+                ++x;
                 shift = 0U;
             }
         }
@@ -1760,20 +2080,28 @@ static sulfur_status decode_hdr(const uint8_t *bytes, size_t size, const sulfur_
         return SULFUR_STATUS_ALLOCATION_FAILED;
     }
     float *pixels = (float *)image->pixels;
+    float scales[256] = {0.f};
+    for (int exponent = 1; exponent < 256; ++exponent) {
+        scales[exponent] = ldexpf(1.f, exponent - 136);
+    }
+    const ptrdiff_t step = (axes[1] == 0U ? 1 : (ptrdiff_t)width) * (invert[1] ? -4 : 4);
     for (uint32_t i = 0U; i < sizes[0]; ++i) {
         if (!hdr_scanline(bytes, size, &position, sizes[1], row)) {
             free(row);
             sulfur_image_destroy(image);
             return SULFUR_STATUS_INVALID_ARGUMENT;
         }
+        size_t start[2];
+        start[axes[0]] = invert[0] ? sizes[0] - 1U - i : i;
+        start[axes[1]] = invert[1] ? sizes[1] - 1U : 0U;
+        float *line = pixels + 4U * (start[1] * width + start[0]);
+        const uint8_t *red = row, *green = row + sizes[1], *blue = green + sizes[1], *exponents = blue + sizes[1];
         for (uint32_t j = 0U; j < sizes[1]; ++j) {
-            uint32_t coord[2];
-            coord[axes[0]] = invert[0] ? sizes[0] - 1U - i : i;
-            coord[axes[1]] = invert[1] ? sizes[1] - 1U - j : j;
-            const uint8_t *src = row + 4U * j;
-            float *dst = pixels + 4U * ((size_t)coord[1] * width + coord[0]);
-            const float scale = src[3] != 0U ? ldexpf(1.f, (int)src[3] - 136) : 0.f;
-            for (unsigned c = 0U; c < 3U; ++c) dst[c] = ((float)src[c] + .5f) * scale;
+            float *dst = line + (ptrdiff_t)j * step;
+            const float scale = scales[exponents[j]];
+            dst[0] = ((float)red[j] + .5f) * scale;
+            dst[1] = ((float)green[j] + .5f) * scale;
+            dst[2] = ((float)blue[j] + .5f) * scale;
             dst[3] = 1.f;
         }
     }
@@ -2013,18 +2341,18 @@ static const uastc_mode uastc_modes[] = {
     {0x09,4,15,1,3,5,5,false,NULL,0},
 };
 
-static unsigned uastc_read(const uint8_t block[16], unsigned *position, unsigned bits)
+static unsigned uastc_read(const uint64_t block[2], unsigned *position, unsigned bits)
 {
     const unsigned offset = *position;
     *position += bits;
     if (bits == 0 || offset >= 128 || bits > 128 - offset) {
         return 0;
     }
-    unsigned value = block[offset / 8];
-    if (offset % 8 + bits > 8) {
-        value |= (unsigned)block[offset / 8 + 1] << 8;
+    uint64_t value = block[offset / 64] >> (offset % 64);
+    if (offset < 64 && offset + bits > 64) {
+        value |= block[1] << (64 - offset);
     }
-    return (value >> (offset % 8)) & ((1U << bits) - 1);
+    return (unsigned)value & ((1U << bits) - 1);
 }
 
 static unsigned replicate_bits(unsigned value, unsigned width, unsigned target)
@@ -2126,16 +2454,25 @@ static const bc7_mode bc7_modes[] = {
     [7] = {2,6,5,5,2,true,false,false},
 };
 
-static void bc7_write_bits(uint8_t bytes[16], unsigned *position, unsigned value, unsigned count)
+static inline void block_write_bits(uint64_t block[2], unsigned *position, unsigned value, unsigned count)
 {
-    while (count != 0) {
-        const unsigned offset = *position & 7;
-        const unsigned available = 8 - offset;
-        const unsigned chunk = count < available ? count : available;
-        bytes[*position >> 3] |= (uint8_t)((value & ((1U << chunk) - 1)) << offset);
-        value >>= chunk;
-        *position += chunk;
-        count -= chunk;
+    const unsigned offset = *position;
+    const uint64_t bits = value & ((UINT64_C(1) << count) - 1);
+    *position += count;
+    if (offset >= 64) {
+        block[1] |= bits << (offset - 64);
+        return;
+    }
+    block[0] |= bits << offset;
+    if (offset + count > 64) {
+        block[1] |= bits >> (64 - offset);
+    }
+}
+
+static void block_store(uint8_t bytes[16], const uint64_t block[2])
+{
+    for (unsigned i = 0; i < 4; ++i) {
+        write_le32(bytes + 4 * i, (uint32_t)(block[i / 2] >> (32 * (i % 2))));
     }
 }
 
@@ -2144,34 +2481,35 @@ static void bc7_write_block(uint8_t bytes[16], unsigned index, const bc7_partiti
 {
     const bc7_mode *mode = &bc7_modes[index];
     unsigned position = 0, anchors = 0;
-    memset(bytes, 0, 16);
-    bc7_write_bits(bytes, &position, 1U << index, index + 1);
-    bc7_write_bits(bytes, &position, partition->index, mode->partition_bits);
+    uint64_t block[2] = {0};
+    block_write_bits(block, &position, 1U << index, index + 1);
+    block_write_bits(block, &position, partition->index, mode->partition_bits);
     if (mode->dual_plane) {
-        bc7_write_bits(bytes, &position, rotation, 2);
+        block_write_bits(block, &position, rotation, 2);
     }
     for (unsigned c = 0; c < 4; ++c) {
         const unsigned bits = c == 3 ? mode->alpha_bits : mode->rgb_bits;
         for (unsigned subset = 0; subset < mode->subsets; ++subset) {
             for (unsigned end = 0; end < 2; ++end) {
-                bc7_write_bits(bytes, &position, endpoints[subset][c][end], bits);
+                block_write_bits(block, &position, endpoints[subset][c][end], bits);
             }
         }
     }
     for (unsigned subset = 0; subset < mode->subsets; ++subset) {
         anchors |= 1U << partition->anchors[subset];
         if (mode->subset_bits || mode->endpoint_bits) {
-            bc7_write_bits(bytes, &position, pbits[subset][0], 1);
+            block_write_bits(block, &position, pbits[subset][0], 1);
         }
         if (mode->endpoint_bits) {
-            bc7_write_bits(bytes, &position, pbits[subset][1], 1);
+            block_write_bits(block, &position, pbits[subset][1], 1);
         }
     }
     for (unsigned plane = 0; plane < 1U + mode->dual_plane; ++plane) {
         for (unsigned i = 0; i < 16; ++i) {
-            bc7_write_bits(bytes, &position, weights[plane][i], mode->weight_bits - ((anchors >> i) & 1U));
+            block_write_bits(block, &position, weights[plane][i], mode->weight_bits - ((anchors >> i) & 1U));
         }
     }
+    block_store(bytes, block);
 }
 
 static void bc7_solid_color(uint8_t bytes[16], const uint8_t rgba[4])
@@ -2284,7 +2622,7 @@ static void uastc_encode_bc7(uint8_t bytes[16], unsigned index, unsigned pattern
     bc7_write_block(bytes, bc7_index, partition, rotation, endpoints, pbits, weights);
 }
 
-static void astc_write_endpoints(uint8_t bytes[16], unsigned position, const uastc_mode *mode,
+static void astc_write_endpoints(uint64_t block[2], unsigned position, const uastc_mode *mode,
     const uint8_t *endpoints, unsigned count)
 {
     static const uint8_t trits[243] = {
@@ -2317,7 +2655,7 @@ static void astc_write_endpoints(uint8_t bytes[16], unsigned position, const uas
     };
     if (mode->radix == 0) {
         for (unsigned i = 0; i < count; ++i) {
-            bc7_write_bits(bytes, &position, endpoints[i], mode->endpoint_bits);
+            block_write_bits(block, &position, endpoints[i], mode->endpoint_bits);
         }
         return;
     }
@@ -2333,8 +2671,8 @@ static void astc_write_endpoints(uint8_t bytes[16], unsigned position, const uas
         }
         unsigned packed = ternary ? trits[index] : quints[index];
         for (unsigned i = 0; i < values; ++i) {
-            bc7_write_bits(bytes, &position, endpoints[offset + i] & mask, mode->endpoint_bits);
-            bc7_write_bits(bytes, &position, packed, interleave[i]);
+            block_write_bits(block, &position, endpoints[offset + i] & mask, mode->endpoint_bits);
+            block_write_bits(block, &position, packed, interleave[i]);
             packed >>= interleave[i];
         }
     }
@@ -2351,15 +2689,15 @@ static void uastc_encode_astc(uint8_t bytes[16], unsigned index, unsigned patter
     const uastc_mode *mode = &uastc_modes[index];
     const unsigned endpoint_mode = mode->channels == 2 ? 4 : mode->channels == 3 ? 8 : 12;
     unsigned position = 0;
-    memset(bytes, 0, 16);
-    bc7_write_bits(bytes, &position, block_modes[index], 11);
-    bc7_write_bits(bytes, &position, mode->subsets - 1U, 2);
+    uint64_t block[2] = {0};
+    block_write_bits(block, &position, block_modes[index], 11);
+    block_write_bits(block, &position, mode->subsets - 1U, 2);
     if (mode->subsets > 1) {
         const uint16_t *seeds = index == 3 ? three_subsets : index == 7 ? split_subsets : two_subsets;
-        bc7_write_bits(bytes, &position, seeds[pattern], 10);
-        bc7_write_bits(bytes, &position, endpoint_mode << 2, 6);
+        block_write_bits(block, &position, seeds[pattern], 10);
+        block_write_bits(block, &position, endpoint_mode << 2, 6);
     } else {
-        bc7_write_bits(bytes, &position, endpoint_mode, 4);
+        block_write_bits(block, &position, endpoint_mode, 4);
     }
     bool invert[3] = {false};
     if (endpoint_mode != 4) {
@@ -2376,26 +2714,26 @@ static void uastc_encode_astc(uint8_t bytes[16], unsigned index, unsigned patter
             }
         }
     }
-    astc_write_endpoints(bytes, position, mode, codes, mode->subsets * mode->channels * 2U);
+    astc_write_endpoints(block, position, mode, codes, mode->subsets * mode->channels * 2U);
     unsigned weight_bit = 128;
     const unsigned mask = (1U << mode->weight_bits) - 1U;
     for (unsigned i = 0; i < 16; ++i) {
         const unsigned subset = (subsets >> (2U * i)) & 3U;
         for (unsigned plane = 0; plane < 1U + mode->dual_plane; ++plane) {
             const unsigned weight = invert[subset] ? mask - weights[plane][i] : weights[plane][i];
-            for (unsigned bit = 0; bit < mode->weight_bits; ++bit) {
-                const unsigned offset = --weight_bit;
-                bytes[offset / 8U] |= (uint8_t)(((weight >> bit) & 1U) << (offset % 8U));
-            }
+            weight_bit -= mode->weight_bits;
+            position = weight_bit;
+            block_write_bits(block, &position, reverse_code(weight) >> (HUFF_MAX_BITS - mode->weight_bits), mode->weight_bits);
         }
     }
     if (mode->dual_plane) {
         position = weight_bit - 2U;
-        bc7_write_bits(bytes, &position, second_channel, 2);
+        block_write_bits(block, &position, second_channel, 2);
     }
+    block_store(bytes, block);
 }
 
-static bool uastc_decode_block(const uint8_t block[16], bool srgb, bool alpha, uint8_t pixels[16][4],
+static bool uastc_decode_block(const uint64_t block[2], bool srgb, bool alpha, uint8_t pixels[16][4],
     uint8_t *bc7, uint8_t *astc, unsigned *decoded_mode)
 {
     unsigned index = 0;
@@ -2478,6 +2816,21 @@ static bool uastc_decode_block(const uint8_t block[16], bool srgb, bool alpha, u
             memcpy(endpoints[subset][2], endpoints[subset][0], 2);
         }
     }
+    float scales[32];
+    for (unsigned i = 0; i < 1U << mode->weight_bits; ++i) {
+        const unsigned scale = replicate_bits(i, mode->weight_bits, 6);
+        scales[i] = (float)(scale + (scale > 32));
+    }
+    /* Each pixel is (low * (64 - scale) + high * scale + 32) >> 14. Every step stays below 2^23, so float is exact. */
+    float base[3][4], change[3][4];
+    for (unsigned subset = 0; subset < mode->subsets; ++subset) {
+        for (unsigned c = 0; c < 4; ++c) {
+            const int low = endpoints[subset][c][0] << 8 | (srgb ? 128 : endpoints[subset][c][0]);
+            const int high = endpoints[subset][c][1] << 8 | (srgb ? 128 : endpoints[subset][c][1]);
+            base[subset][c] = (float)(low * 64 + 32);
+            change[subset][c] = (float)(high - low);
+        }
+    }
     uint8_t weights[2][16];
     unsigned seen = 0;
     for (unsigned i = 0; i < 16; ++i) {
@@ -2488,13 +2841,10 @@ static bool uastc_decode_block(const uint8_t block[16], bool srgb, bool alpha, u
         const unsigned second = mode->dual_plane ? uastc_read(block, &position, bits) : 0;
         weights[0][i] = (uint8_t)first;
         weights[1][i] = (uint8_t)second;
+        float blend[5] = {scales[first], scales[first], scales[first], scales[first]};
+        blend[second_channel] = scales[second];
         for (unsigned c = 0; c < 4; ++c) {
-            unsigned weight = replicate_bits(c == second_channel ? second : first, mode->weight_bits, 6);
-            weight += weight > 32;
-            const unsigned low = endpoints[subset][c][0], high = endpoints[subset][c][1];
-            const unsigned lo = (low << 8) | (srgb ? 128 : low);
-            const unsigned hi = (high << 8) | (srgb ? 128 : high);
-            pixels[i][c] = (uint8_t)((lo * (64 - weight) + hi * weight + 32) >> 14);
+            pixels[i][c] = (uint8_t)((int)(base[subset][c] + change[subset][c] * blend[c]) >> 14);
         }
     }
     if (position <= 128 && astc != NULL) {
@@ -2517,14 +2867,14 @@ static uint8_t etc_sample(int base, int modifier)
 
 static void etc_write_selectors(uint8_t bytes[4], const uint8_t selectors[4])
 {
-    static const uint8_t codes[] = {3,2,0,1};
+    /* ETC numbers the modifiers 3, 2, 0, 1 and stores the two bits of each index apart, column by column. */
+    const uint32_t rows = asset_read_le(selectors, 4);
+    const uint32_t upper = ~(rows >> 1), lower = ~(rows ^ (rows >> 1));
     uint32_t packed = 0;
-    for (unsigned y = 0; y < 4; ++y) {
-        for (unsigned x = 0; x < 4; ++x) {
-            const unsigned code = codes[(selectors[y] >> (2U*x)) & 3U];
-            const unsigned shift = 4U*x+y;
-            packed |= (code & 1U) << shift | (code >> 1U) << (16U+shift);
-        }
+    for (unsigned x = 0; x < 4; ++x) {
+        const uint32_t high = (upper >> (2U*x)) & 0x01010101U, low = (lower >> (2U*x)) & 0x01010101U;
+        packed |= ((low | low >> 7 | low >> 14 | low >> 21) & 15U) << (4U*x);
+        packed |= ((high | high >> 7 | high >> 14 | high >> 21) & 15U) << (16U + 4U*x);
     }
     for (unsigned i = 0; i < 4U; ++i) {
         bytes[i] = (uint8_t)(packed >> (24U - 8U*i));
@@ -2591,7 +2941,7 @@ static void etc_encode_solid(uint8_t bytes[8], const uint8_t pixel[4])
     }
 }
 
-static unsigned etc_encode_rgb(uint8_t bytes[8], const uint8_t block[16], unsigned index, const uint8_t pixels[16][4])
+static unsigned etc_encode_rgb(uint8_t bytes[8], const uint64_t block[2], unsigned index, const uint8_t pixels[16][4])
 {
     if (index == 8) {
         etc_encode_solid(bytes, pixels[0]);
@@ -2631,32 +2981,44 @@ static unsigned etc_encode_rgb(uint8_t bytes[8], const uint8_t block[16], unsign
         bytes[c] = (uint8_t)((bases[0][c] << (8U - precision)) | second);
     }
     bytes[3] = (uint8_t)(table0 << 5 | table1 << 2 | differential << 1 | flip);
-    uint8_t palette[2][4][3];
+    int16_t palette[4][3][2];
     for (unsigned subset = 0; subset < 2; ++subset) {
         const unsigned table = subset == 0 ? table0 : table1;
         for (unsigned code = 0; code < 4; ++code) {
             for (unsigned c = 0; c < 3; ++c) {
                 const int base = (int)replicate_bits(bases[subset][c], precision, 8);
-                palette[subset][code][c] = etc_sample(base, etc_modifiers[table][code]);
+                palette[code][c][subset] = etc_sample(base, etc_modifiers[table][code]);
             }
+        }
+    }
+    int16_t channels[3][16], second_subset[16];
+    int best[16], nearest[16];
+    for (unsigned i = 0; i < 16; ++i) {
+        for (unsigned c = 0; c < 3; ++c) {
+            channels[c][i] = pixels[i][c];
+        }
+        second_subset[i] = ((i >> split) & 1U) != 0 ? -1 : 0;
+        best[i] = INT_MAX;
+        nearest[i] = 0;
+    }
+    for (int code = 0; code < 4; ++code) {
+        int errors[16] = {0};
+        for (unsigned c = 0; c < 3; ++c) {
+            const int16_t first = palette[code][c][0], change = (int16_t)(palette[code][c][1] - first);
+            for (unsigned i = 0; i < 16; ++i) {
+                const int16_t delta = (int16_t)(channels[c][i] - first - (change & second_subset[i]));
+                /* At most 255 squared, which fits in 16 unsigned bits. */
+                errors[i] += (uint16_t)(delta * delta);
+            }
+        }
+        for (unsigned i = 0; i < 16; ++i) {
+            nearest[i] = errors[i] < best[i] ? code : nearest[i];
+            best[i] = errors[i] < best[i] ? errors[i] : best[i];
         }
     }
     uint8_t selectors[4] = {0};
     for (unsigned i = 0; i < 16; ++i) {
-        const unsigned subset = (i >> split) & 1U;
-        unsigned best = UINT32_MAX, nearest = 0;
-        for (unsigned code = 0; code < 4; ++code) {
-            unsigned error = 0;
-            for (unsigned c = 0; c < 3; ++c) {
-                const int delta = pixels[i][c] - palette[subset][code][c];
-                error += (unsigned)(delta * delta);
-            }
-            if (error < best) {
-                nearest = code;
-                best = error;
-            }
-        }
-        selectors[i / 4U] |= (uint8_t)(nearest << (2U*(i % 4U)));
+        selectors[i / 4U] |= (uint8_t)(nearest[i] << (2U*(i % 4U)));
     }
     etc_write_selectors(bytes + 4, selectors);
     return alpha_hint;
@@ -2738,7 +3100,8 @@ static sulfur_status uastc_decode_level(uint8_t *out, const ktx2_level *level,
         for (size_t x = 0; x < level->width; x += 4, blocks += 16) {
             uint8_t pixels[16][4];
             unsigned mode;
-            if (!uastc_decode_block(blocks, srgb, channels == 3, pixels, bc7, astc, &mode)) {
+            const uint64_t block[] = {read_le64(blocks), read_le64(blocks + 8)};
+            if (!uastc_decode_block(block, srgb, channels == 3, pixels, bc7, astc, &mode)) {
                 return SULFUR_STATUS_INVALID_ARGUMENT;
             }
             if (bc7 != NULL) {
@@ -2749,7 +3112,7 @@ static sulfur_status uastc_decode_level(uint8_t *out, const ktx2_level *level,
             }
             if (etc != NULL) {
                 const bool second_channel = channels == 3 || channels == 5;
-                const unsigned hint = etc_encode_rgb(etc + (second_channel ? 8U : 0U), blocks, mode, pixels);
+                const unsigned hint = etc_encode_rgb(etc + (second_channel ? 8U : 0U), block, mode, pixels);
                 if (second_channel) {
                     uint8_t alpha[16];
                     for (unsigned i = 0; i < 16; ++i) {
@@ -2779,7 +3142,8 @@ static sulfur_status uastc_decode_level(uint8_t *out, const ktx2_level *level,
 enum { ETC1S_SYMBOLS = 16383 };
 
 typedef struct etc1s_huffman {
-    uint16_t counts[17], symbols[ETC1S_SYMBOLS];
+    huff_index index;
+    uint16_t symbols[ETC1S_SYMBOLS];
 } etc1s_huffman;
 
 typedef struct etc1s_codebook {
@@ -2798,8 +3162,7 @@ static bool etc1s_read_table(deflate_bits *bits, etc1s_huffman *table, uint8_t l
         return false;
     }
     if (symbols == 0) {
-        memset(table->counts, 0, sizeof(table->counts));
-        return true;
+        return huff_build_codes(&table->index, table->symbols, 16, lengths, 0, true, true);
     }
     if (!bits_read(bits, 5, &codes) || codes == 0 || codes > sizeof(order)) {
         return false;
@@ -2812,37 +3175,38 @@ static bool etc1s_read_table(deflate_bits *bits, etc1s_huffman *table, uint8_t l
         }
         sizes[order[i]] = (uint8_t)value;
     }
-    uint16_t counts[8], runs[21];
-    if (!huff_build_codes(counts, runs, 7, sizes, 21, true, false)) {
+    huff_index index;
+    uint16_t runs[21];
+    if (!huff_build_codes(&index, runs, 7, sizes, 21, true, false)) {
         return false;
     }
-    for (unsigned index = 0; index < symbols;) {
+    for (unsigned position = 0; position < symbols;) {
         uint16_t code;
-        if (!huff_decode_codes(bits, counts, runs, 7, &code)) {
+        if (!huff_decode(bits, &index, runs, &code)) {
             return false;
         }
         if (code <= 16) {
-            lengths[index++] = (uint8_t)code;
+            lengths[position++] = (uint8_t)code;
         } else {
             const unsigned widths[] = {3,7,2,7}, minimum[] = {3,11,3,7};
             uint32_t count;
-            if (!bits_read(bits, widths[code - 17], &count) || (code >= 19 && (index == 0 || lengths[index - 1] == 0))) {
+            if (!bits_read(bits, widths[code - 17], &count) || (code >= 19 && (position == 0 || lengths[position - 1] == 0))) {
                 return false;
             }
             count += minimum[code - 17];
-            if (count > symbols - index) {
+            if (count > symbols - position) {
                 return false;
             }
-            memset(lengths + index, code < 19 ? 0 : lengths[index - 1], count);
-            index += count;
+            memset(lengths + position, code < 19 ? 0 : lengths[position - 1], count);
+            position += count;
         }
     }
-    return huff_build_codes(table->counts, table->symbols, 16, lengths, symbols, true, false);
+    return huff_build_codes(&table->index, table->symbols, 16, lengths, symbols, true, false);
 }
 
 static bool etc1s_symbol(deflate_bits *bits, const etc1s_huffman *table, uint16_t *symbol)
 {
-    return huff_decode_codes(bits, table->counts, table->symbols, 16, symbol);
+    return huff_decode(bits, &table->index, table->symbols, symbol);
 }
 
 static bool etc1s_vlc(deflate_bits *bits, unsigned width, uint32_t *value)
@@ -2952,18 +3316,22 @@ static sulfur_status etc1s_prepare(etc1s_codebook *book, const uint8_t *global, 
 static void etc1s_write_block(uint8_t *out, size_t width, size_t height, size_t x, size_t y,
     const uint8_t endpoint[4], const uint8_t selector[4], unsigned channel)
 {
+    uint8_t colors[4][4];
+    for (unsigned code = 0; code < 4; ++code) {
+        for (unsigned c = 0; c < 3; ++c) {
+            colors[code][c] = etc_sample((int)replicate_bits(endpoint[c], 5, 8), etc_modifiers[endpoint[3]][code]);
+        }
+        colors[code][3] = 255;
+    }
+    const size_t columns = width - x < 4 ? width - x : 4;
     for (unsigned row = 0; row < 4 && y + row < height; ++row) {
-        for (unsigned column = 0; column < 4 && x + column < width; ++column) {
-            uint8_t *pixel = out + ((y + row) * width + x + column) * 4;
-            const unsigned code = (selector[row] >> (column * 2)) & 3;
-            const int modifier = etc_modifiers[endpoint[3]][code];
-            const unsigned channels = channel == 0 ? 3 : 1;
-            for (unsigned c = 0; c < channels; ++c) {
-                const unsigned base = replicate_bits(endpoint[c], 5, 8);
-                pixel[channel + c] = etc_sample((int)base, modifier);
-            }
+        uint8_t *pixel = out + ((y + row) * width + x) * 4;
+        for (unsigned column = 0; column < columns; ++column, pixel += 4) {
+            const uint8_t *color = colors[(selector[row] >> (column * 2)) & 3];
             if (channel == 0) {
-                pixel[3] = 255;
+                memcpy(pixel, color, 4);
+            } else {
+                pixel[channel] = color[0];
             }
         }
     }
