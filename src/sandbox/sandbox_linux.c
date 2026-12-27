@@ -548,9 +548,13 @@ sulfur_sandbox_state sulfur_sandbox_poll(sulfur_sandbox *sandbox)
     }
     sandbox_packet *packet = &sandbox->packet;
     int error = sandbox_budget_receive(&sandbox->budget, sandbox->socket, packet);
-    if (error == EAGAIN && worker_exited(sandbox)) {
+    const bool exited = error == EAGAIN && worker_exited(sandbox);
+    if (exited) {
         /* The worker may have sent its last packet between the receive and its exit. */
         error = sandbox_budget_receive(&sandbox->budget, sandbox->socket, packet);
+    }
+    if (error == EAGAIN && !exited) {
+        return sandbox->state;
     }
     if (error == EAGAIN || error == EPIPE) {
         reap(sandbox, WNOHANG);

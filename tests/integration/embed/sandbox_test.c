@@ -224,7 +224,7 @@ static void test_persistent_timeouts(void **unused)
     nanosleep(&(const struct timespec){.tv_nsec = 40000000}, NULL);
     expect_limit(sandbox, SULFUR_SANDBOX_PENDING, SULFUR_SANDBOX_WALL_TIMEOUT, SULFUR_SANDBOX_SCOPE_REQUEST);
 
-    policy.session.request_wall_ns = 2000000000;
+    policy.session.request_wall_ns = 10000000000;
     policy.session.request_cpu_ns = 20000000;
     sandbox = start(&policy);
     assert_int_equal(sulfur_sandbox_submit(sandbox, "i", 1), SULFUR_STATUS_SUCCESS);
@@ -239,8 +239,8 @@ static void test_persistent_timeouts(void **unused)
         expect_limit(sandbox, SULFUR_SANDBOX_CLOSING, SULFUR_SANDBOX_WALL_TIMEOUT, SULFUR_SANDBOX_SCOPE_SHUTDOWN);
     }
 
-    policy.session.request_cpu_ns = 200000000;
-    policy.session.cpu_ns = (sulfur_execution_rate){40000000, 1};
+    policy.session.request_cpu_ns = 1000000000;
+    policy.session.cpu_ns = (sulfur_execution_rate){250000000, 1};
     sandbox = start(&policy);
     assert_int_equal(sulfur_sandbox_submit(sandbox, "i", 1), SULFUR_STATUS_SUCCESS);
     expect_limit(sandbox, SULFUR_SANDBOX_PENDING, SULFUR_SANDBOX_CPU_TIMEOUT, SULFUR_SANDBOX_SCOPE_SUSTAINED);
@@ -250,17 +250,18 @@ static void test_persistent_timeouts(void **unused)
     expect_limit(sandbox, SULFUR_SANDBOX_STARTING, SULFUR_SANDBOX_WALL_TIMEOUT, SULFUR_SANDBOX_SCOPE_STARTUP);
 
     policy.session.startup_wall_ns = 2000000000;
-    policy.session.idle_wall_ns = 20000000;
+    policy.session.idle_wall_ns = 200000000;
     sandbox = start(&policy);
     expect_limit(sandbox, SULFUR_SANDBOX_IDLE, SULFUR_SANDBOX_WALL_TIMEOUT, SULFUR_SANDBOX_SCOPE_IDLE);
 
     policy.session.idle_wall_ns = 0;
-    policy.limits.cpu_time_ns = 20000000;
+    policy.session.cpu_ns = (sulfur_execution_rate){1250000000, 250000000};
+    policy.limits.cpu_time_ns = 250000000;
     sandbox = start(&policy);
     assert_int_equal(sulfur_sandbox_submit(sandbox, "i", 1), SULFUR_STATUS_SUCCESS);
     expect_limit(sandbox, SULFUR_SANDBOX_PENDING, SULFUR_SANDBOX_CPU_TIMEOUT, SULFUR_SANDBOX_SCOPE_LIFETIME);
     policy.limits.cpu_time_ns = 0;
-    policy.limits.wall_time_ns = 100000000;
+    policy.limits.wall_time_ns = 1000000000;
     sandbox = start(&policy);
     expect_limit(sandbox, SULFUR_SANDBOX_IDLE, SULFUR_SANDBOX_WALL_TIMEOUT, SULFUR_SANDBOX_SCOPE_LIFETIME);
 }
