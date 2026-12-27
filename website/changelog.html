@@ -13,6 +13,46 @@
 </div></header>
 <main id="content" class="layout"><article class="prose"><h1 id="changelog">Changelog</h1>
 <p>Each release lists its changes by capability. Download releases from <a href="https://github.com/totalknowledge/sulfur/releases">GitHub Releases</a>.</p>
+<h2 id="0261226">0.26.1226</h2>
+<p>Released <time datetime="2026-12-27">December 27, 2026</time>. <a href="https://github.com/totalknowledge/sulfur/issues/113">Release issue</a></p>
+<h3 id="upgrade-1226">Before you upgrade</h3>
+<ul>
+<li>Building from source on Windows now needs Developer Mode, because Bazel creates symbolic links. The prebuilt SDK does not. <a href="downloads.html#build-on-windows">Build on Windows</a></li>
+<li>Windows applications that link the SDK set their own stack size. Link graphics applications with <code>/STACK:8388608</code>, because Intel's Vulkan driver can overflow the default 1 MB stack while it compiles shaders.</li>
+</ul>
+<h3 id="graphics-1226">Graphics</h3>
+<ul>
+<li>Lit materials draw much faster on Intel GPUs. A full-screen 1080p surface with three directional lights went from about 455 ms to 18 ms per frame on a UHD 630. <a href="https://github.com/totalknowledge/sulfur/issues/107">Issue 107</a></li>
+<li>Flat shapes shade only the area they cover instead of the whole screen. A 1080p test menu went from 363 ms to 52 ms per frame on a UHD 630. Many stacked full-screen translucent shapes cost slightly more than before, and blended colors can differ by a few levels out of 255. <a href="https://github.com/totalknowledge/sulfur/issues/106">Issue 106</a></li>
+<li>Soft particle edges and ambient occlusion work on a window's first frame. They were rejected before. <a href="https://github.com/totalknowledge/sulfur/pull/112">Pull request 112</a></li>
+</ul>
+<h3 id="compute-1226">Compute and math</h3>
+<ul>
+<li><code>sulfur_histogram_f32</code> and <code>sulfur_histogram_f64</code> skip NaN values on Intel GPUs, which previously counted them. <a href="https://github.com/totalknowledge/sulfur/issues/104">Issue 104</a></li>
+</ul>
+<h3 id="animation-1226">X3D and animation</h3>
+<ul>
+<li><code>sulfur_x3d_runtime_set_motion_blending</code> blends HAnimMotion poses between motion frames. It is off by default, and the X3D gallery turns it on. The gallery also plays Korean Character Motion (scene 155) at 30 motion frames a second instead of 10. <a href="https://github.com/totalknowledge/sulfur/pull/112">Pull request 112</a></li>
+<li><code>sulfur_animation_frame_player_blend</code> and <code>sulfur_animation_blend_transform</code> provide the same blending to other frame-based animations. <a href="https://github.com/totalknowledge/sulfur/pull/112">Pull request 112</a></li>
+</ul>
+<h3 id="window-1226">Windowing</h3>
+<ul>
+<li>Win32 reports a window's outer size, including its decorations. <a href="https://github.com/totalknowledge/sulfur/pull/112">Pull request 112</a></li>
+<li>Wayland applications that attach input start without a keyboard or mouse, and devices that appear later are registered. <a href="https://github.com/totalknowledge/sulfur/pull/112">Pull request 112</a></li>
+</ul>
+<h3 id="windows-1226">Windows</h3>
+<ul>
+<li>A WebTransport endpoint keeps running when a client disconnects, cached local files are reused, and the fallback font includes symbols that were missing from text. An X3D script that calls the host without limit no longer hangs the application. <a href="https://github.com/totalknowledge/sulfur/pull/112">Pull request 112</a></li>
+</ul>
+<h3 id="embed-1226">Embedded scripting</h3>
+<ul>
+<li>A sandbox worker that reports a failure and exits immediately no longer loses its report. <a href="https://github.com/totalknowledge/sulfur/pull/112">Pull request 112</a></li>
+<li>QuickJS is always built with optimization, so scripts in debug builds no longer overflow the script stack limit. <a href="https://github.com/totalknowledge/sulfur/pull/112">Pull request 112</a></li>
+</ul>
+<h3 id="release-1226">Testing and release</h3>
+<ul>
+<li>The test suite runs natively on Windows. Tests fail instead of passing silently when a graphics driver, compositor or audio service is missing, so running the full suite on Linux needs a Wayland compositor and PipeWire. <a href="https://github.com/totalknowledge/sulfur/pull/112">Pull request 112</a></li>
+</ul>
 <h2 id="0261225">0.26.1225</h2>
 <p>Released <time datetime="2026-12-25">December 25, 2026</time>. <a href="https://github.com/totalknowledge/sulfur/issues/100">Release issue</a></p>
 <h3 id="window-1225">Windowing</h3>
