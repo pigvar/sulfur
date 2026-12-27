@@ -95,9 +95,23 @@ static void check_clock(sulfur_audio_stream *stream, const sulfur_audio_buffer_v
     uint64_t target = 0U;
     check(sulfur_audio_clock_frame_at(&clock, monotonic_ns() + 100000000U, &target) == SULFUR_STATUS_SUCCESS,
           "frame 100 ms ahead");
-    size_t consumed = 0U;
-    check(sulfur_audio_stream_write_at(stream, tone, target, &consumed) == SULFUR_STATUS_SUCCESS &&
-          consumed == tone->frames, "schedule a tone");
+    size_t scheduled = 0U;
+    sulfur_status status = SULFUR_STATUS_SUCCESS;
+    const uint64_t deadline = monotonic_ns() + 1000000000U;
+    /* The queue holds 100 ms, so a tone this far ahead may only fit once the device has consumed some of it. */
+    while (status == SULFUR_STATUS_SUCCESS && scheduled < tone->frames && monotonic_ns() < deadline) {
+        sulfur_audio_buffer_view remaining;
+        size_t consumed = 0U;
+        status = sulfur_audio_buffer_view_slice(tone, scheduled, tone->frames - scheduled, &remaining);
+        if (status == SULFUR_STATUS_SUCCESS) {
+            status = sulfur_audio_stream_write_at(stream, &remaining, target + scheduled, &consumed);
+        }
+        scheduled += consumed;
+        if (consumed == 0U) {
+            pause_briefly();
+        }
+    }
+    check(status == SULFUR_STATUS_SUCCESS && scheduled == tone->frames, "schedule a tone");
     check(sulfur_audio_stream_get_clock(stream, &clock) == SULFUR_STATUS_SUCCESS &&
           clock.write_frame == target + tone->frames, "scheduled tone ends on its frame");
     uint64_t heard = 0U;
