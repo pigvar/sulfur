@@ -1,6 +1,6 @@
 #include "benchmarks/thread_pool.h"
+#include "platform/platform_internal.h"
 
-#include <pthread.h>
 #include <stdbool.h>
 #include <stdlib.h>
 

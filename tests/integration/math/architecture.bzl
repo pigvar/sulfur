@@ -1,3 +1,6 @@
+load("@rules_cc//cc:find_cc_toolchain.bzl", "find_cc_toolchain", "use_cc_toolchain")
+load("//tests/integration/format:hygiene.bzl", "SH_TOOLCHAIN", "WINDOWS_ATTRS", "is_windows", "windows_launcher")
+
 _MathGraph = provider(fields = ["owners", "dependencies"])
 
 def _collect(target, ctx):
@@ -116,13 +119,36 @@ def _assert_architecture(ctx):
 def _archive(target):
     normal = [file for file in target.files.to_list() if file.basename.endswith(".a") and not file.basename.endswith(".pic.a")]
     pic = [file for file in target.files.to_list() if file.basename.endswith(".pic.a")]
-    choices = normal or pic
+    windows = [file for file in target.files.to_list() if file.basename.endswith(".lib") and not file.basename.endswith(".if.lib")]
+    choices = normal or pic or windows
     if len(choices) != 1:
         fail("Expected one static archive for %s" % target.label)
     return choices[0]
 
 def _arguments(files):
     return " ".join(['"%s"' % file.short_path for file in files])
+
+_LINUX_TOOLS = """
+symbols() { nm -g "$@"; }
+dependencies() { readelf -d "$1" | awk '/NEEDED/'; }
+libraries() { ldd "$1"; }
+exports() { nm -D -g --defined-only "$1"; }
+"""
+
+# The Windows examples are linked with a COFF symbol table so that their symbols can be read back.
+_WINDOWS_TOOLS = """
+PATH="$PATH:/usr/bin"
+symbols() {{
+    local options=() files=()
+    for argument in "$@"; do
+        if [[ "$argument" == -* ]]; then options+=("$argument"); else files+=("$(cygpath -m "$(realpath "$argument")")"); fi
+    done
+    "{directory}/llvm-nm.exe" -g "${{options[@]}}" "${{files[@]}}" | tr -d '\\r'
+}}
+dependencies() {{ "{directory}/llvm-readobj.exe" --needed-libs "$(cygpath -m "$(realpath "$1")")" | tr -d '\\r'; }}
+libraries() {{ ldd "$(realpath "$1")"; }}
+exports() {{ "{directory}/llvm-readobj.exe" --coff-exports "$(cygpath -m "$1")" | tr -d '\\r' | awk '$1 == "Name:" {{ print "0 T " $2 }}'; }}
+"""
 
 def _test(ctx):
     _assert_architecture(ctx)
@@ -132,36 +158,40 @@ def _test(ctx):
     full = ctx.executable.full_example
     combined = ctx.executable.combined
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
+    windows = is_windows(ctx)
+    compiler = find_cc_toolchain(ctx).compiler_executable.replace("\\", "/")
+    tools = _WINDOWS_TOOLS.format(directory = compiler.rpartition("/")[0]) if windows else _LINUX_TOOLS
     ctx.actions.write(script, """#!/bin/bash
 set -euo pipefail
 cd "$TEST_SRCDIR/$TEST_WORKSPACE"
+{tools}
 if grep -n 'SULFUR_CURVES_ONLY' {sources}; then
     echo 'obsolete Math selection macro'
     exit 1
 fi
-readelf -d "{native}" > "$TEST_TMPDIR/native-dynamic"
-if grep -Eiq 'NEEDED.*vulkan' "$TEST_TMPDIR/native-dynamic"; then
+dependencies "{native}" > "$TEST_TMPDIR/native-dynamic"
+if grep -Eiq 'vulkan' "$TEST_TMPDIR/native-dynamic"; then
     echo 'native example links Vulkan'
     exit 1
 fi
-VK_DRIVER_FILES=/nonexistent "{native}"
-readelf -d "{scene}" > "$TEST_TMPDIR/scene-dynamic"
-if grep -Eiq 'NEEDED.*(vulkan|sulfur_U(graphics|format|animation|window|ui))' "$TEST_TMPDIR/scene-dynamic"; then
+VK_DRIVER_FILES=/nonexistent "$(realpath "{native}")"
+dependencies "{scene}" > "$TEST_TMPDIR/scene-dynamic"
+if grep -Eiq '(vulkan|sulfur_U(graphics|format|animation|window|ui))' "$TEST_TMPDIR/scene-dynamic"; then
     echo 'headless Scene example links an execution or consumer library'
     exit 1
 fi
-VK_DRIVER_FILES=/nonexistent "{scene}"
-nm -g --defined-only {archives} > "$TEST_TMPDIR/math-symbols"
+VK_DRIVER_FILES=/nonexistent "$(realpath "{scene}")"
+symbols --defined-only {archives} > "$TEST_TMPDIR/math-symbols"
 awk '$2 ~ /^[TWBVDR]$/ && $3 ~ /^sulfur_/ {{ print $3 }}' "$TEST_TMPDIR/math-symbols" | sort > "$TEST_TMPDIR/archive-definitions"
 uniq -d "$TEST_TMPDIR/archive-definitions" > "$TEST_TMPDIR/duplicates"
 if [[ -s "$TEST_TMPDIR/duplicates" ]]; then
     cat "$TEST_TMPDIR/duplicates"
     exit 1
 fi
-nm -g --defined-only "{full}" > "$TEST_TMPDIR/full-symbols"
+symbols --defined-only "{full}" > "$TEST_TMPDIR/full-symbols"
 grep -qw sulfur_transform_points_f32 "$TEST_TMPDIR/full-symbols"
 grep -qw sulfur_mat4d_multiply "$TEST_TMPDIR/full-symbols"
-nm -g "{combined}" > "$TEST_TMPDIR/combined-symbols"
+symbols "{combined}" > "$TEST_TMPDIR/combined-symbols"
 for symbol in sulfur_fbx_load_file sulfur_scene_instance_create sulfur_animation_apply \
               sulfur_graphics_context_create sulfur_math_context_create sulfur_mat4f_multiply; do
     if ! grep -qw "$symbol" "$TEST_TMPDIR/combined-symbols"; then
@@ -169,14 +199,14 @@ for symbol in sulfur_fbx_load_file sulfur_scene_instance_create sulfur_animation
         exit 1
     fi
 done
-ldd "{combined}" > "$TEST_TMPDIR/combined-libraries"
+libraries "{combined}" > "$TEST_TMPDIR/combined-libraries"
 if grep -q '=> not found' "$TEST_TMPDIR/combined-libraries"; then
     cat "$TEST_TMPDIR/combined-libraries"
     exit 1
 fi
-nm -g --defined-only "{combined}" > "$TEST_TMPDIR/combined-definitions"
+symbols --defined-only "{combined}" > "$TEST_TMPDIR/combined-definitions"
 while IFS= read -r library; do
-    nm -D -g --defined-only "$library" >> "$TEST_TMPDIR/combined-definitions"
+    exports "$library" >> "$TEST_TMPDIR/combined-definitions"
 done < <(awk '$2 == "=>" && index($3, "/") == 1 {{ print $3 }}' "$TEST_TMPDIR/combined-libraries")
 awk '$2 ~ /^[TWBVDR]$/ && $3 ~ /^sulfur_/ {{ print $3 }}' "$TEST_TMPDIR/combined-definitions" | sort | uniq -d > "$TEST_TMPDIR/duplicates"
 comm -12 "$TEST_TMPDIR/archive-definitions" "$TEST_TMPDIR/duplicates" > "$TEST_TMPDIR/combined-duplicates"
@@ -184,10 +214,12 @@ if [[ -s "$TEST_TMPDIR/combined-duplicates" ]]; then
     cat "$TEST_TMPDIR/combined-duplicates"
     exit 1
 fi
-""".format(sources = _arguments(ctx.files.sources), native = native.short_path, scene = scene.short_path, archives = _arguments(archives),
+""".format(tools = tools, sources = _arguments(ctx.files.sources), native = native.short_path, scene = scene.short_path, archives = _arguments(archives),
            full = full.short_path, combined = combined.short_path).replace("\r\n", "\n"), is_executable = True)
     runfiles = ctx.runfiles(files = ctx.files.sources + archives + [native, scene, full, combined])
-    return [DefaultInfo(executable = script, runfiles = runfiles.merge(ctx.attr.combined[DefaultInfo].default_runfiles))]
+    if windows:
+        runfiles = runfiles.merge(ctx.runfiles(files = [script]))
+    return [DefaultInfo(executable = windows_launcher(ctx, script) if windows else script, runfiles = runfiles.merge(ctx.attr.combined[DefaultInfo].default_runfiles))]
 
 math_architecture_test = rule(
     implementation = _test,
@@ -219,5 +251,6 @@ math_architecture_test = rule(
         "scene_example": attr.label(executable = True, cfg = "target"),
         "full_example": attr.label(executable = True, cfg = "target"),
         "combined": attr.label(aspects = [_graph], executable = True, cfg = "target"),
-    },
+    } | WINDOWS_ATTRS,
+    toolchains = use_cc_toolchain() + [SH_TOOLCHAIN],
 )

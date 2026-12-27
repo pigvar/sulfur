@@ -50,5 +50,4 @@ math_architecture_test(
     platform = "//:sulfur_platform",
     sources = "//:math_architecture_sources",
     status = "//:sulfur_status",
-    target_compatible_with = ["@platforms//os:linux"],
 )

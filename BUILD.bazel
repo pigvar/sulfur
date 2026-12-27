@@ -35,6 +35,7 @@ cc_library(
     includes = ["src"],
     linkopts = _PTHREAD_LINKOPTS,
     visibility = [
+        "//benchmarks:__pkg__",
         "//examples:__subpackages__",
         "//tests/integration/math:__pkg__",
     ],

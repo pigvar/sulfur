@@ -5,7 +5,10 @@ cc_test(
     srcs = ["event_loop_test.c"],
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
     deps = ["//:sulfur_input"],
-    target_compatible_with = ["@platforms//os:linux"],
+    linkopts = select({
+        "@platforms//os:windows": ["user32.lib"],
+        "//conditions:default": [],
+    }),
 )
 
 cc_test(

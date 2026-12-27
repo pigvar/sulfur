@@ -16,7 +16,7 @@ _EXAMPLES = [
         srcs = [name + ".c"],
         copts = ["-Wextra", "-Wpedantic", "-Werror"],
         linkopts = select({
-            "@platforms//os:windows": [],
+            "@platforms//os:windows": ["/DEBUG:SYMTAB"] if name == "transform" else [],
             "//conditions:default": ["-lm"],
         }),
         deps = ["//:sulfur"] + (["//:sulfur_platform"] if name == "pi" else []),

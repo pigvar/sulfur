@@ -71,21 +71,27 @@ cc_test(
 cc_test(
     name = "adapters_test",
     srcs = ["adapters_test.c"],
-    copts = ["-Wextra", "-Wpedantic", "-Werror"],
+    copts = ["-Wextra", "-Wpedantic", "-Werror"] + select({
+        "@platforms//os:windows": ["-Wno-language-extension-token"],
+        "//conditions:default": [],
+    }),
     deps = [
         "//:sulfur_embed_javascript",
         "//:sulfur_embed_python",
         "//:sulfur_embed_runtime",
         "//:sulfur_format_asset",
+        "//tests/support:posix",
         "@cmocka//:cmocka",
     ],
-    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    env = select({
+        "@platforms//os:windows": {"SULFUR_PYTHON_HOME": "../+http_archive+windows_cpython"},
+        "//conditions:default": {},
+    }),
 )
 
 cc_test(
     name = "webassembly_test",
     srcs = ["webassembly_test.c"],
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
-    deps = ["//:sulfur_embed_webassembly", "@cmocka//:cmocka"],
-    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    deps = ["//:sulfur_embed_webassembly", "//tests/support:posix", "@cmocka//:cmocka"],
 )

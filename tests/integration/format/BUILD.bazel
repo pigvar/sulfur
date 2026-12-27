@@ -5,7 +5,6 @@ repository_hygiene_test(
     name = "x3d_hygiene_test",
     script = "x3d_hygiene_test.sh",
     tags = ["local", "no-cache"],
-    target_compatible_with = ["@platforms//os:linux"],
 )
 
 cc_test(
@@ -35,6 +34,10 @@ cc_test(
     srcs = ["fbx_graphics_test.c"],
     data = ["//examples/graphics:fbx_assets"],
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
+    linkopts = select({
+        "@platforms//os:windows": ["/DEBUG:SYMTAB"],
+        "//conditions:default": [],
+    }),
     deps = ["//:sulfur", "//:sulfur_format_fbx", "//:sulfur_graphics_scene", "@cmocka//:cmocka"],
     visibility = ["//tests/integration/math:__pkg__"],
 )

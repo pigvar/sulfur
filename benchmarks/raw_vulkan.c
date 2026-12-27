@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "benchmarks/raw_vulkan.h"
+#include "platform/platform_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,7 +52,7 @@ struct raw_vk_pipeline {
 static double raw_now(void)
 {
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    (void)sulfur_monotonic_time(&ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1.0e-9;
 }
 

@@ -10,7 +10,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <unistd.h>
+
+#include "tests/support/posix.h"
 
 enum {PAGE_BYTES = 65536, NO_MAXIMUM = 0};
 
@@ -65,12 +66,12 @@ static sulfur_status load_module(sulfur_embed_context *context, const memory_mod
     FILE *capture = tmpfile();
     assert_non_null(capture);
     assert_int_equal(fflush(stdout), 0);
-    const int saved = dup(STDOUT_FILENO);
+    const int saved = dup(fileno(stdout));
     assert_true(saved >= 0);
-    assert_true(dup2(fileno(capture), STDOUT_FILENO) >= 0);
+    assert_true(dup2(fileno(capture), fileno(stdout)) >= 0);
     const sulfur_status status = sulfur_embed_execute(context, &request, NULL);
     const int flushed = fflush(stdout);
-    const int restored = dup2(saved, STDOUT_FILENO);
+    const int restored = dup2(saved, fileno(stdout));
     close(saved);
     assert_int_equal(flushed, 0);
     assert_true(restored >= 0);

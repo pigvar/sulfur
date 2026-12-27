@@ -4,5 +4,5 @@ cc_library(
     name = "posix",
     testonly = True,
     hdrs = ["posix.h"],
-    visibility = ["//tests:__subpackages__"],
+    visibility = ["//benchmarks:__pkg__", "//tests:__subpackages__"],
 )
