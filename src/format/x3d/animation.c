@@ -1731,8 +1731,8 @@ static sulfur_status motion_output(sulfur_x3d_runtime *runtime,uint32_t node,con
     return x3d_internal_emit_route_field(runtime,node,field,time,&(const struct x3d_event_value){.count = 1,.scalar = {value}});
 }
 
-static sulfur_status apply_motion_frame(sulfur_x3d_runtime *runtime,const struct x3d_motion_association *association,
-    const struct x3d_motion *motion,uint32_t frame,double time)
+static sulfur_status apply_motion_pose(sulfur_x3d_runtime *runtime,const struct x3d_motion_association *association,
+    const struct x3d_motion *motion,uint32_t frame,uint32_t next,double fraction)
 {
     const sulfur_animation_frames frames = {motion->values,motion->frame_count,motion->channel_count};
     const double *values = sulfur_animation_frame_values(frames,frame);
@@ -1746,10 +1746,24 @@ static sulfur_status apply_motion_frame(sulfur_x3d_runtime *runtime,const struct
         bool changed;
         sulfur_status status = sulfur_animation_frame_transform(frames,frame,group->first,group->channels,group->count,
             motion->enabled_channels,motion->enabled_count,360.0,state->rotation_baseline,&transform,&changed);
+        if (status == SULFUR_STATUS_SUCCESS && changed && fraction > 0) {
+            sulfur_spatial_transform target = state->transform;
+            status = sulfur_animation_frame_transform(frames,next,group->first,group->channels,group->count,
+                motion->enabled_channels,motion->enabled_count,360.0,state->rotation_baseline,&target,&changed);
+            if (status == SULFUR_STATUS_SUCCESS) status = sulfur_animation_blend_transform(&transform,&target,fraction,&transform);
+        }
         if (status == SULFUR_STATUS_SUCCESS && changed) status = apply_route_transform(runtime,joint,transform);
         if (status != SULFUR_STATUS_SUCCESS) return status;
     }
-    return motion_output(runtime,association->motion_node,"frameIndex",time,frame);
+    return SULFUR_STATUS_SUCCESS;
+}
+
+static sulfur_status apply_motion_frame(sulfur_x3d_runtime *runtime,const struct x3d_motion_association *association,
+    const struct x3d_motion *motion,uint32_t frame,double time)
+{
+    if (motion->frame_count == 0) return SULFUR_STATUS_SUCCESS;
+    const sulfur_status status = apply_motion_pose(runtime,association,motion,frame,frame,0);
+    return status == SULFUR_STATUS_SUCCESS ? motion_output(runtime,association->motion_node,"frameIndex",time,frame) : status;
 }
 
 void x3d_internal_initialize_motion_state(struct x3d_motion_state *state,const struct x3d_motion *motion,bool associated)
@@ -1919,7 +1933,13 @@ sulfur_status x3d_internal_advance_motion_frames(sulfur_x3d_runtime *runtime,dou
         if (!state->enabled || !state->associated || !x3d_internal_active_scope(runtime,runtime->model->route_nodes[node].scope) ||
             motion->frame_count == 0) continue;
         const sulfur_animation_frame_event event = sulfur_animation_frame_player_step(&state->player,motion->frame_count,time);
-        if (event == SULFUR_ANIMATION_FRAME_IDLE) continue;
+        if (event == SULFUR_ANIMATION_FRAME_IDLE) {
+            uint32_t next;
+            const double fraction = runtime->root->blend_motions ?
+                sulfur_animation_frame_player_blend(&state->player,motion->frame_count,time,&next) : 0;
+            if (fraction > 0) status = apply_motion_pose(runtime,association,motion,state->player.frame,next,fraction);
+            continue;
+        }
         if (event == SULFUR_ANIMATION_FRAME_STARTED) status = motion_output(runtime,node,"frameCount",time,motion->frame_count);
         if (status == SULFUR_STATUS_SUCCESS && (event == SULFUR_ANIMATION_FRAME_STARTED || event == SULFUR_ANIMATION_FRAME_LOOPED))
             status = motion_output(runtime,node,"cycleTime",time,time);
@@ -1931,6 +1951,11 @@ sulfur_status x3d_internal_advance_motion_frames(sulfur_x3d_runtime *runtime,dou
         if (child != NULL) status = x3d_internal_advance_motion_frames(child,time);
     }
     return status;
+}
+
+void sulfur_x3d_runtime_set_motion_blending(sulfur_x3d_runtime *runtime,bool enabled)
+{
+    if (runtime != NULL) runtime->root->blend_motions = enabled;
 }
 
 uint32_t sulfur_x3d_runtime_motion_count(const sulfur_x3d_runtime *runtime)

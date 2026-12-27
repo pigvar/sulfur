@@ -3485,7 +3485,9 @@ bounds queries use CPU deformation.</p>
 humanoid. Motion rotations are in degrees and compose in channel order.
 <code>motionsEnabled</code> and <code>channelsEnabled</code> default to true for omitted entries.
 The shared simulation clock advances discrete frames and timestamps cycle,
-elapsed-time, and frame notifications. Authored ROUTEs can animate the same
+elapsed-time, and frame notifications. <code>sulfur_x3d_runtime_set_motion_blending</code>
+blends poses between frames without changing those notifications. Playback does
+not blend across a loop. The setting is off by default, and the gallery turns it on. Authored ROUTEs can animate the same
 scene alongside motion playback. Where both write the same joint property,
 the later write at that timestamp takes effect. Press <strong>I</strong> to see playback
 state in the gallery. Annex D exercises HAnimMotion, and the three BVH and

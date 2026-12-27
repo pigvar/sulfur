@@ -6759,6 +6759,21 @@ static void test_x3d_hanim_motion(void **state)
     assert_float_equal(trace->timestamp,11,1e-8);
     assert_int_equal(sulfur_x3d_runtime_get_motion(other,0,&info),SULFUR_STATUS_SUCCESS);
     assert_int_equal(info.frame,1);
+    assert_int_equal(sulfur_x3d_runtime_step(other,20.25,1),SULFUR_STATUS_SUCCESS);
+    assert_int_equal(sulfur_scene_instance_get_world_f64(independent,occurrence,&world,NULL),SULFUR_STATUS_SUCCESS);
+    assert_float_equal(world.m[3],1,1e-5);
+    sulfur_x3d_runtime_set_motion_blending(other,true);
+    assert_int_equal(sulfur_x3d_runtime_step(other,20.375,1),SULFUR_STATUS_SUCCESS);
+    assert_int_equal(sulfur_scene_instance_get_world_f64(independent,occurrence,&world,NULL),SULFUR_STATUS_SUCCESS);
+    assert_float_equal(world.m[3],2.5,1e-5);
+    assert_float_equal(world.m[7],2,1e-5);
+    assert_int_equal(sulfur_x3d_runtime_get_motion(other,0,&info),SULFUR_STATUS_SUCCESS);
+    assert_int_equal(info.frame,1);
+    assert_int_equal(sulfur_x3d_runtime_step(other,20.75,1),SULFUR_STATUS_SUCCESS);
+    assert_int_equal(sulfur_scene_instance_get_world_f64(independent,occurrence,&world,NULL),SULFUR_STATUS_SUCCESS);
+    assert_float_equal(world.m[3],3,1e-5);
+    assert_int_equal(sulfur_x3d_runtime_get_motion(other,0,&info),SULFUR_STATUS_SUCCESS);
+    assert_int_equal(info.frame,3);
     assert_int_equal(sulfur_x3d_runtime_send(runtime,0,motion,"set_frameIncrement",SULFUR_X3D_SFINT32,
         (const double[]){-1},1),SULFUR_STATUS_SUCCESS);
     assert_int_equal(sulfur_x3d_runtime_step(runtime,11.6,1),SULFUR_STATUS_SUCCESS);

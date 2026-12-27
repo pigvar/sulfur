@@ -175,6 +175,7 @@ typedef struct sulfur_x3d_motion_information {
 uint32_t sulfur_x3d_runtime_motion_count(const sulfur_x3d_runtime *runtime);
 sulfur_status sulfur_x3d_runtime_get_motion(const sulfur_x3d_runtime *runtime,uint32_t index,sulfur_x3d_motion_information *info);
 double sulfur_x3d_runtime_motion_deadline(const sulfur_x3d_runtime *runtime);
+void sulfur_x3d_runtime_set_motion_blending(sulfur_x3d_runtime *runtime, bool enabled);
 sulfur_status sulfur_x3d_runtime_get_inline(const sulfur_x3d_runtime *runtime,uint32_t index,sulfur_x3d_inline_information *info);
 double sulfur_x3d_runtime_inline_deadline(const sulfur_x3d_runtime *runtime);
 sulfur_status sulfur_x3d_runtime_take_inline(sulfur_x3d_runtime *runtime,double time,sulfur_x3d_inline_job **job);
