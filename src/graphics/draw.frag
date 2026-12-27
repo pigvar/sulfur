@@ -2005,8 +2005,6 @@ void main()
 #else
 
 layout(push_constant) uniform Parameters {
-    uint primitive_start;
-    uint primitive_count;
     uint srgb_attachment;
     uint capture_x;
     uint capture_y;
@@ -2014,6 +2012,7 @@ layout(push_constant) uniform Parameters {
     float capture_center_x;
     float capture_center_y;
 } parameters;
+layout(location = 0) flat in uint primitive_index;
 layout(location = 0) out vec4 output_color;
 
 float rectangle_coverage(vec2 point, vec4 bounds, float radius)
@@ -2202,59 +2201,52 @@ void main()
     vec2 center = vec2(parameters.capture_center_x, parameters.capture_center_y);
     vec2 point = (gl_FragCoord.xy - vec2(parameters.capture_x, parameters.capture_y) - center) /
         parameters.capture_scale + center;
-    vec3 color = vec3(0.0);
-    float total_alpha = 0.0;
     bool srgb_att = parameters.srgb_attachment != 0u;
-    for (uint i = parameters.primitive_start;
-         i < parameters.primitive_start + parameters.primitive_count; ++i) {
-        Primitive primitive = primitives[i];
-        if (point.x < primitive.clip.x || point.y < primitive.clip.y ||
-            point.x >= primitive.clip.z || point.y >= primitive.clip.w) {
-            continue;
-        }
-        uint kind = uint(primitive.extra.x + 0.5);
-        uint grad_head = uint(primitive.extra.z + 0.5);
-        uint clip_head = uint(primitive.extra.w + 0.5);
-        float coverage = 0.0;
-        if (kind == 0u || kind == 1u) {
-            coverage = rectangle_coverage(point, primitive.bounds,
-                                          kind == 1u ? primitive.detail.x : 0.0);
-            if (coverage > 0.0 && clip_head != 0u) {
-                coverage *= eval_clip_coverage(point, clip_head);
-            }
-        } else if (kind == 2u) {
-            coverage = line_coverage(point, primitive.bounds, primitive.detail.x);
-            if (coverage > 0.0 && clip_head != 0u) {
-                coverage *= eval_clip_coverage(point, clip_head);
-            }
-        } else if (kind == 4u) {
-            coverage = ellipse_coverage(point, primitive.bounds);
-            if (coverage > 0.0 && clip_head != 0u) {
-                coverage *= eval_clip_coverage(point, clip_head);
-            }
-        } else if (kind == 3u) {
-            coverage = glyph_coverage(point, primitive, clip_head);
-        }
-        if (coverage <= 0.0) {
-            continue;
-        }
-        vec3 source;
-        float alpha;
-        if (grad_head != 0u) {
-            vec4 gp = eval_gradient_paint(point, grad_head, srgb_att);
-            source = gp.rgb;
-            alpha = gp.a * coverage;
-        } else {
-            source = primitive.color.rgb;
-            if (srgb_att) {
-                source = sulfur_srgb_to_linear(source);
-            }
-            alpha = primitive.color.a * coverage;
-        }
-        color = source * alpha + color * (1.0 - alpha);
-        total_alpha = alpha + total_alpha * (1.0 - alpha);
+    Primitive primitive = primitives[primitive_index];
+    if (point.x < primitive.clip.x || point.y < primitive.clip.y ||
+        point.x >= primitive.clip.z || point.y >= primitive.clip.w) {
+        discard;
     }
-    output_color = vec4(color, total_alpha);
+    uint kind = uint(primitive.extra.x + 0.5);
+    uint grad_head = uint(primitive.extra.z + 0.5);
+    uint clip_head = uint(primitive.extra.w + 0.5);
+    float coverage = 0.0;
+    if (kind == 0u || kind == 1u) {
+        coverage = rectangle_coverage(point, primitive.bounds,
+                                      kind == 1u ? primitive.detail.x : 0.0);
+        if (coverage > 0.0 && clip_head != 0u) {
+            coverage *= eval_clip_coverage(point, clip_head);
+        }
+    } else if (kind == 2u) {
+        coverage = line_coverage(point, primitive.bounds, primitive.detail.x);
+        if (coverage > 0.0 && clip_head != 0u) {
+            coverage *= eval_clip_coverage(point, clip_head);
+        }
+    } else if (kind == 4u) {
+        coverage = ellipse_coverage(point, primitive.bounds);
+        if (coverage > 0.0 && clip_head != 0u) {
+            coverage *= eval_clip_coverage(point, clip_head);
+        }
+    } else if (kind == 3u) {
+        coverage = glyph_coverage(point, primitive, clip_head);
+    }
+    if (coverage <= 0.0) {
+        discard;
+    }
+    vec3 source;
+    float alpha;
+    if (grad_head != 0u) {
+        vec4 gp = eval_gradient_paint(point, grad_head, srgb_att);
+        source = gp.rgb;
+        alpha = gp.a * coverage;
+    } else {
+        source = primitive.color.rgb;
+        if (srgb_att) {
+            source = sulfur_srgb_to_linear(source);
+        }
+        alpha = primitive.color.a * coverage;
+    }
+    output_color = vec4(source * alpha, alpha);
 }
 #endif
 #endif

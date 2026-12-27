@@ -7,6 +7,7 @@
 #include <stdarg.h>
 #include <cmocka.h>
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -487,10 +488,62 @@ static void test_compressed_texture_regions(void **state)
     assert_int_equal(edge[3], 255);
 }
 
+static float expected_shape_coverage(unsigned shape, float x, float y)
+{
+    if (shape == 0U) {
+        const float dx = fabsf(x - 20.f) - 14.55f, dy = fabsf(y - 14.f) - 9.65f;
+        return fminf(1.f, fmaxf(0.f, .5f - (hypotf(fmaxf(dx, 0.f), fmaxf(dy, 0.f)) + fminf(fmaxf(dx, dy), 0.f))));
+    }
+    if (shape == 1U) {
+        const float t = fminf(1.f, fmaxf(0.f, ((x - 50.f) * -40.f + (y - 6.f) * 30.f) / 2500.f));
+        return fminf(1.f, fmaxf(0.f, 3.5f - hypotf(x - 50.f + 40.f * t, y - 6.f - 30.f * t)));
+    }
+    if (shape == 2U) {
+        return fminf(1.f, fmaxf(0.f, .5f - (hypotf((x - 40.f) / 20.f, (y - 34.f) / 4.f) - 1.f) * 4.f));
+    }
+    return x >= 48.f && x < 60.f && y >= 20.f && y < 30.f ? 1.f : 0.f;
+}
+
+static void test_shape_batch_coverage(void **state)
+{
+    const image_fixture *fixture = *state;
+    sulfur_graphics_target *target = NULL;
+    assert_int_equal(sulfur_graphics_offscreen_target_create_hdr(fixture->graphics, WIDTH, HEIGHT, &target),
+        SULFUR_STATUS_SUCCESS);
+    assert_int_equal(sulfur_graphics_begin(target, WIDTH, HEIGHT, 1.f), SULFUR_STATUS_SUCCESS);
+    const sulfur_graphics_color colors[] = {{1, 0, 0, .5f}, {0, 1, 0, .75f}, {0, 0, 1, .6f}, {1, 1, 0, .4f}};
+    assert_int_equal(sulfur_graphics_fill_rect(target, 5.45f, 4.35f, 29.1f, 19.3f, colors[0]), SULFUR_STATUS_SUCCESS);
+    assert_int_equal(sulfur_graphics_stroke_line(target, 50, 6, 10, 36, 6, colors[1]), SULFUR_STATUS_SUCCESS);
+    assert_int_equal(sulfur_graphics_fill_ellipse(target, 20, 30, 40, 8, colors[2]), SULFUR_STATUS_SUCCESS);
+    assert_int_equal(sulfur_graphics_set_clip(target, 48, 20, 12, 10), SULFUR_STATUS_SUCCESS);
+    assert_int_equal(sulfur_graphics_fill_rect(target, -500, -500, 1000, 1000, colors[3]), SULFUR_STATUS_SUCCESS);
+    assert_int_equal(sulfur_graphics_end(target), SULFUR_STATUS_SUCCESS);
+    static float pixels[WIDTH * HEIGHT * 4];
+    assert_int_equal(sulfur_graphics_target_read_rgba32f(target, pixels, WIDTH * HEIGHT * 4), SULFUR_STATUS_SUCCESS);
+    for (unsigned y = 0; y < HEIGHT; ++y) {
+        for (unsigned x = 0; x < WIDTH; ++x) {
+            float expected[4] = {0};
+            for (unsigned shape = 0; shape < 4U; ++shape) {
+                const sulfur_graphics_color color = colors[shape];
+                const float alpha = color.alpha * expected_shape_coverage(shape, (float)x + .5f, (float)y + .5f);
+                const float source[] = {color.red, color.green, color.blue, 1.f};
+                for (unsigned channel = 0; channel < 4U; ++channel) {
+                    expected[channel] = source[channel] * alpha + expected[channel] * (1.f - alpha);
+                }
+            }
+            for (unsigned channel = 0; channel < 4U; ++channel) {
+                assert_float_equal(pixels[((size_t)y * WIDTH + x) * 4U + channel], expected[channel], 1e-4f);
+            }
+        }
+    }
+    sulfur_graphics_target_destroy(target);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_decoded_texture_sampling, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_shape_batch_coverage, setup, teardown),
         cmocka_unit_test_setup_teardown(test_jpeg_texture_and_material, setup, teardown),
         cmocka_unit_test_setup_teardown(test_sprite_silhouette, setup, teardown),
         cmocka_unit_test_setup_teardown(test_ktx2_authored_bc_mips, setup, teardown),

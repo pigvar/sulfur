@@ -1402,6 +1402,21 @@ genrule(
 ]
 
 spirv_compile(
+    name = "graphics_primitive_vert_spv",
+    srcs = ["src/graphics/draw.vert"],
+    out = "src/graphics/primitive.vert.spv",
+    flags = "-DSULFUR_PRIMITIVE",
+)
+
+spirv_embed(
+    name = "graphics_primitive_vert_embed",
+    src = ":graphics_primitive_vert_spv",
+    out = "src/graphics/primitive_vert_spirv.h",
+    symbol = "sulfur_graphics_primitive_vert_spirv",
+    aligned = True,
+)
+
+spirv_compile(
     name = "graphics_composite_frag_spv",
     srcs = ["src/graphics/draw.frag"],
     out = "src/graphics/composite.frag.spv",
@@ -1725,6 +1740,7 @@ cc_library(
         "include/sulfur/graphics.h",
         "src/graphics/graphics_internal.h",
         ":graphics_vert_embed",
+        ":graphics_primitive_vert_embed",
         ":graphics_custom_draw_vert_embed",
         ":graphics_custom_post_vert_embed",
         ":graphics_frag_embed",
