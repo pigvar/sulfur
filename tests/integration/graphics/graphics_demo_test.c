@@ -356,9 +356,13 @@ static bool x3d_diagnostics(char *demo)
             break;
         }
         const bool missing = cases[i].body == NULL;
-        char *args[] = {demo, "--scene", "60", "--frames", cases[i].live ? "20" : "2", "--no-audio", NULL};
-        passed = (missing || write_x3d_fixture(fixture, cases[i].body)) &&
+        char *args[] = {demo, "--scene", missing ? "3" : "60", "--frames", cases[i].live ? "20" : "2", "--no-audio", NULL};
+        passed = (!missing || setenv("https_proxy", "http://127.0.0.1:9", 1) == 0) &&
+            (missing || write_x3d_fixture(fixture, cases[i].body)) &&
             case_exit_status(demo, args, trace, missing ? STDERR_FILENO : STDOUT_FILENO) == (missing ? 1 : 0);
+        if (missing && unsetenv("https_proxy") != 0) {
+            passed = false;
+        }
         rewind(trace);
         char line[4096];
         bool matched = false;

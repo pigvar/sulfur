@@ -2436,6 +2436,10 @@ int main(int argc, char **argv)
     if (argc > 0 && realpath(argv[0],executable) != NULL &&
         snprintf(state.script_worker,sizeof(state.script_worker),"%s.runfiles/_main/sulfur_embed_javascript_worker",
             executable) >= (int)sizeof(state.script_worker)) state.script_worker[0] = '\0';
+    if (access(state.script_worker, X_OK) != 0) {
+        (void)authored_candidate(getenv("RUNFILES_DIR"), "_main", "sulfur_embed_javascript_worker",
+            state.script_worker, sizeof(state.script_worker));
+    }
 #endif
     uint32_t limit = 0;
     uint32_t scene = 0;
