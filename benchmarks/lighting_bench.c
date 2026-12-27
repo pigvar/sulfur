@@ -25,8 +25,8 @@ static int compare(const void *a, const void *b)
     return (left > right) - (left < right);
 }
 
-static sulfur_status frames(sulfur_graphics_target *target, sulfur_graphics_geometry *geometry,
-    const sulfur_graphics_lighting *lighting, sulfur_graphics_shading_model model, double *elapsed)
+static sulfur_status frames(sulfur_graphics_target *target, uint32_t width, uint32_t height,
+    sulfur_graphics_geometry *geometry, const sulfur_graphics_lighting *lighting, sulfur_graphics_shading_model model, double *elapsed)
 {
     sulfur_graphics_lit_material material;
     sulfur_status status = sulfur_graphics_lit_material_init(&material, model);
@@ -35,7 +35,7 @@ static sulfur_status frames(sulfur_graphics_target *target, sulfur_graphics_geom
     uint64_t durations[REPEATS];
     for (unsigned i = 0U; i <= REPEATS && status == SULFUR_STATUS_SUCCESS; ++i) {
         const uint64_t start = now();
-        status = sulfur_graphics_begin(target, SIDE, SIDE, 1U);
+        status = sulfur_graphics_begin(target, width, height, 1U);
         if (status != SULFUR_STATUS_SUCCESS) break;
         status = sulfur_graphics_draw_spatial_lit(target, geometry, &material, lighting,
             matrix, matrix, matrix, (sulfur_graphics_depth_state){0});
@@ -68,7 +68,7 @@ static sulfur_status area_cases(sulfur_graphics_target *target, sulfur_graphics_
         const char *name = pbr ? "pbr" : "traditional";
         double elapsed;
         lighting.light_count = 0U;
-        sulfur_status status = frames(target, quad, &lighting, model, &elapsed);
+        sulfur_status status = frames(target, SIDE, SIDE, quad, &lighting, model, &elapsed);
         if (status != SULFUR_STATUS_SUCCESS) return status;
         printf("%s none 0 0 %.3f\n", name, elapsed);
         for (unsigned s = 0U; s < 3U; ++s) {
@@ -79,7 +79,7 @@ static sulfur_status area_cases(sulfur_graphics_target *target, sulfur_graphics_
                         lights[i].area_shape = (sulfur_graphics_area_shape)s;
                         lights[i].area_samples = samples[q];
                     }
-                    status = frames(target, quad, &lighting, model, &elapsed);
+                    status = frames(target, SIDE, SIDE, quad, &lighting, model, &elapsed);
                     if (status != SULFUR_STATUS_SUCCESS) return status;
                     printf("%s %s %u %u %.3f\n", name, shapes[s], counts[n], samples[q], elapsed);
                 }
@@ -100,7 +100,7 @@ static sulfur_status environment_cases(sulfur_graphics_context *context, sulfur_
     const uint32_t resolutions[] = {32U,128U,256U}, samples[] = {32U,128U,256U};
     sulfur_graphics_lighting lighting = {0};
     double elapsed = 0;
-    sulfur_status status = frames(target, quad, &lighting, model, &elapsed);
+    sulfur_status status = frames(target, SIDE, SIDE, quad, &lighting, model, &elapsed);
     if (status != SULFUR_STATUS_SUCCESS) return status;
     printf("environment disabled: %.3f ms/frame\n", elapsed);
     puts("env columns: face diffuse samples initial_ms regenerate_ms conversion_ms diffuse_ms specular_ms brdf_ms cached_brdf_ms image_bytes shared_brdf_bytes median_frame_ms");
@@ -118,7 +118,7 @@ static sulfur_status environment_cases(sulfur_graphics_context *context, sulfur_
             if (status == SULFUR_STATUS_SUCCESS) status = sulfur_graphics_environment_replace(lighting.environment_map, &source, &quality);
             const double regen_ms = (now() - regenerate) * 1e-6;
             if (status == SULFUR_STATUS_SUCCESS) status = sulfur_graphics_environment_get_stats(lighting.environment_map, &cached);
-            if (status == SULFUR_STATUS_SUCCESS) status = frames(target, quad, &lighting, model, &elapsed);
+            if (status == SULFUR_STATUS_SUCCESS) status = frames(target, SIDE, SIDE, quad, &lighting, model, &elapsed);
             if (status == SULFUR_STATUS_SUCCESS) {
                 printf("%u %u %u %.3f %.3f %.3f %.3f %.3f %.3f %.3f %" PRIu64 " %" PRIu64 " %.3f\n",
                     quality.face_size, quality.diffuse_size, quality.diffuse_samples, initial, regen_ms,
@@ -475,12 +475,40 @@ static sulfur_status material_textures(sulfur_graphics_context *context, sulfur_
     return status;
 }
 
+static sulfur_status directional_cases(sulfur_graphics_context *context, sulfur_graphics_geometry *quad)
+{
+    enum { WIDTH = 1920, HEIGHT = 1080 };
+    const sulfur_vec3f directions[] = {{0, 0, -1}, {-.6f, 0, -.8f}, {0, .6f, -.8f}};
+    sulfur_graphics_light lights[3];
+    for (unsigned i = 0U; i < 3U; ++i) {
+        lights[i] = (sulfur_graphics_light){.type = SULFUR_GRAPHICS_LIGHT_DIRECTIONAL, .enabled = true,
+            .color = {1, .9f, .8f}, .intensity = .4f, .direction = directions[i]};
+    }
+    const sulfur_graphics_lighting lighting = {.lights = lights, .light_count = 3U};
+    sulfur_graphics_target *target = NULL;
+    sulfur_status status = sulfur_graphics_offscreen_target_create(context, WIDTH, HEIGHT, &target);
+    if (status == SULFUR_STATUS_SUCCESS) {
+        printf("%u x %u pixels, %zu directional lights\n", WIDTH, HEIGHT, lighting.light_count);
+    }
+    for (unsigned pbr = 0U; pbr <= 1U && status == SULFUR_STATUS_SUCCESS; ++pbr) {
+        double elapsed;
+        status = frames(target, WIDTH, HEIGHT, quad, &lighting,
+            pbr ? SULFUR_GRAPHICS_SHADING_PBR : SULFUR_GRAPHICS_SHADING_TRADITIONAL, &elapsed);
+        if (status == SULFUR_STATUS_SUCCESS) {
+            printf("%s %.3f ms median frame\n", pbr ? "pbr" : "traditional", elapsed);
+        }
+    }
+    sulfur_graphics_target_destroy(target);
+    return status;
+}
+
 int main(int argc, char **argv)
 {
     const bool worlds = argc == 2 && strcmp(argv[1], "--large-world") == 0;
     const bool scene = argc == 2 && strcmp(argv[1], "--scene") == 0;
+    const bool directional = argc == 2 && strcmp(argv[1], "--directional") == 0;
     const bool textures = argc == 3 && strcmp(argv[1], "--material-textures") == 0;
-    if (argc != 1 && !worlds && !scene && !textures) return 2;
+    if (argc != 1 && !worlds && !scene && !directional && !textures) return 2;
     sulfur_graphics_context *context = NULL;
     sulfur_graphics_target *target = NULL;
     sulfur_graphics_geometry *quad = NULL;
@@ -494,6 +522,7 @@ int main(int argc, char **argv)
     if (status == SULFUR_STATUS_SUCCESS) status = sulfur_graphics_geometry_create(context, &geometry, &quad);
     if (status == SULFUR_STATUS_SUCCESS && worlds) status = large_world(target, quad);
     if (status == SULFUR_STATUS_SUCCESS && scene) status = shared_appearance(context,target);
+    if (status == SULFUR_STATUS_SUCCESS && directional) status = directional_cases(context, quad);
     if (status == SULFUR_STATUS_SUCCESS && textures) status = material_textures(context, target, argv[2]);
     if (status == SULFUR_STATUS_SUCCESS && argc == 1) status = area_cases(target, quad);
     if (status == SULFUR_STATUS_SUCCESS && argc == 1) status = environment_cases(context, target, quad);

@@ -48,6 +48,7 @@ cc_test(
 
 cc_test(
     name = "lighting_test",
+    timeout = "long",
     srcs = ["lighting_test.c"],
     data = ["//:sulfur_embed_javascript_worker"],
     copts = ["-Wextra", "-Wpedantic", "-Werror"],

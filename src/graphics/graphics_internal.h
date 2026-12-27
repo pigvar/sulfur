@@ -248,6 +248,8 @@ enum sulfur_graphics_geometry_pipeline {
     SULFUR_GRAPHICS_PIPELINE_MATERIAL_UNLIT,
     SULFUR_GRAPHICS_PIPELINE_MATERIAL_TRADITIONAL,
     SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING,
+    SULFUR_GRAPHICS_PIPELINE_MATERIAL_TRADITIONAL_BASIC,
+    SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING_BASIC,
     SULFUR_GRAPHICS_PIPELINE_ENVIRONMENT_TRADITIONAL,
     SULFUR_GRAPHICS_PIPELINE_ENVIRONMENT_PBR,
     SULFUR_GRAPHICS_PIPELINE_PBR_TEXTURE_LAYERS,
@@ -304,7 +306,7 @@ struct sulfur_graphics_draw {
     bool visualize_normals;
     bool use_material;
     enum graphics_material_layout material_layout;
-    bool transmission, blended_material, environment_background;
+    bool transmission, blended_material, environment_background, basic_material;
     VkSampler material_samplers[SULFUR_GRAPHICS_MATERIAL_SAMPLING_COUNT];
     uint32_t material_data_maps;
     uint32_t packed_material_offset;

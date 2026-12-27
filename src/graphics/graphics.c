@@ -23,6 +23,8 @@
 #include "graphics/material_traditional_frag_spirv.h"
 #include "graphics/material_lighting_vert_spirv.h"
 #include "graphics/material_lighting_frag_spirv.h"
+#include "graphics/material_traditional_basic_frag_spirv.h"
+#include "graphics/material_lighting_basic_frag_spirv.h"
 #include "graphics/material_shadow_vert_spirv.h"
 #include "graphics/material_shadow_opaque_vert_spirv.h"
 #include "graphics/material_shadow_frag_spirv.h"
@@ -3435,6 +3437,8 @@ static sulfur_status graphics_make_geometry_pipelines(sulfur_graphics_target *ta
                        kind == SULFUR_GRAPHICS_PIPELINE_ENVIRONMENT_PBR_PACKED;
     bool traditional = environment || kind == SULFUR_GRAPHICS_PIPELINE_MATERIAL_TRADITIONAL ||
                        kind == SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING ||
+                       kind == SULFUR_GRAPHICS_PIPELINE_MATERIAL_TRADITIONAL_BASIC ||
+                       kind == SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING_BASIC ||
                        kind == SULFUR_GRAPHICS_PIPELINE_PBR_TEXTURE_LAYERS ||
                        kind == SULFUR_GRAPHICS_PIPELINE_PBR_OPTICAL_MAPS ||
                        kind == SULFUR_GRAPHICS_PIPELINE_PBR_OPTICAL_COMPACT ||
@@ -3512,6 +3516,14 @@ static sulfur_status graphics_make_geometry_pipelines(sulfur_graphics_target *ta
         [SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING] = {
             sulfur_graphics_material_lighting_vert_spirv, sizeof(sulfur_graphics_material_lighting_vert_spirv),
             sulfur_graphics_material_lighting_frag_spirv, sizeof(sulfur_graphics_material_lighting_frag_spirv),
+        },
+        [SULFUR_GRAPHICS_PIPELINE_MATERIAL_TRADITIONAL_BASIC] = {
+            sulfur_graphics_material_traditional_vert_spirv, sizeof(sulfur_graphics_material_traditional_vert_spirv),
+            sulfur_graphics_material_traditional_basic_frag_spirv, sizeof(sulfur_graphics_material_traditional_basic_frag_spirv),
+        },
+        [SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING_BASIC] = {
+            sulfur_graphics_material_lighting_vert_spirv, sizeof(sulfur_graphics_material_lighting_vert_spirv),
+            sulfur_graphics_material_lighting_basic_frag_spirv, sizeof(sulfur_graphics_material_lighting_basic_frag_spirv),
         },
         [SULFUR_GRAPHICS_PIPELINE_ENVIRONMENT_TRADITIONAL] = {
             sulfur_graphics_material_traditional_vert_spirv, sizeof(sulfur_graphics_material_traditional_vert_spirv),
@@ -9883,6 +9895,16 @@ static sulfur_status graphics_draw_material_range(sulfur_graphics_target *target
         {{opacity.transform ? opacity.scale.x : 1.f, opacity.transform ? opacity.scale.y : 1.f,
           opacity.transform ? opacity.offset.x : 0.f, opacity.transform ? opacity.offset.y : 0.f}},
     };
+    bool basic_material = presence == 0U && !extra_sampling && tangent_offset == 0.f && shadows == NULL && environment == NULL;
+    for (size_t i = 0U; i < light_count; ++i) {
+        basic_material &= lights[i].type != SULFUR_GRAPHICS_LIGHT_AREA;
+    }
+    if (pbr != NULL) {
+        const sulfur_pbr_layers *layers = &pbr->layers;
+        basic_material &= !transmission && layers->clearcoat == 0.f && layers->anisotropy == 0.f &&
+            layers->sheen_color.x == 0.f && layers->sheen_color.y == 0.f && layers->sheen_color.z == 0.f &&
+            layers->optics.iridescence == 0.f && layers->optics.diffuse_transmission == 0.f;
+    }
     size_t aux_start = target->aux_count;
     sulfur_status status = SULFUR_STATUS_SUCCESS;
     for (size_t i = 0U; i < sizeof(values) / sizeof(values[0]) && status == SULFUR_STATUS_SUCCESS; ++i) {
@@ -10179,6 +10201,7 @@ static sulfur_status graphics_draw_material_range(sulfur_graphics_target *target
     memcpy(draw->material_samplers, material_samplers, sizeof(material_samplers));
     draw->material_layout = material_layout;
     draw->transmission = transmission;
+    draw->basic_material = basic_material;
     draw->blended_material = material->coverage == SULFUR_GRAPHICS_COVERAGE_BLENDED;
     draw->environment_background = background_rays != NULL;
     draw->material_data_maps = data_maps;
@@ -11271,12 +11294,14 @@ static enum sulfur_graphics_geometry_pipeline geometry_pipeline(const struct sul
             SULFUR_GRAPHICS_PIPELINE_ENVIRONMENT_TRADITIONAL;
     }
     if (draw->material_shading == SULFUR_GRAPHICS_SHADING_PBR) {
-        return SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING;
+        return draw->basic_material ? SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING_BASIC :
+            SULFUR_GRAPHICS_PIPELINE_SPATIAL_LIGHTING;
     }
     if (draw->use_material) {
         return draw->material_shading == SULFUR_GRAPHICS_SHADING_TRADITIONAL ||
             draw->material_shading == SULFUR_GRAPHICS_SHADING_LAMBERT
-            ? SULFUR_GRAPHICS_PIPELINE_MATERIAL_TRADITIONAL : SULFUR_GRAPHICS_PIPELINE_MATERIAL_UNLIT;
+            ? (draw->basic_material ? SULFUR_GRAPHICS_PIPELINE_MATERIAL_TRADITIONAL_BASIC :
+                SULFUR_GRAPHICS_PIPELINE_MATERIAL_TRADITIONAL) : SULFUR_GRAPHICS_PIPELINE_MATERIAL_UNLIT;
     }
     if (draw->visualize_normals) {
         return SULFUR_GRAPHICS_PIPELINE_NORMAL;
