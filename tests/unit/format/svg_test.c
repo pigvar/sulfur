@@ -13,7 +13,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+
+#include "tests/support/posix.h"
 
 static void test_dimensions_and_nodes(void **state)
 {
@@ -270,7 +271,8 @@ static void test_file_and_source_lifetime(void **state)
     assert_string_equal(sulfur_svg_node_attribute(
         sulfur_svg_find_element(svg, "red"), "fill"), "red");
     sulfur_svg_destroy(svg);
-    char path[] = "/tmp/sulfur-svg-test-XXXXXX";
+    char path[1024];
+    assert_true(temporary_path(path, sizeof(path), "svg-XXXXXX"));
     int fd = mkstemp(path);
     assert_true(fd >= 0);
     assert_int_equal(write(fd, markup, length), length);

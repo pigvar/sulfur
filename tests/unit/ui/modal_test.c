@@ -8,11 +8,11 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#include <linux/input-event-codes.h>
+#include "input/input_codes.h"
 
 #include <sulfur/ui.h>
+
+#include "tests/support/posix.h"
 
 static void lifecycle(void **state)
 {
@@ -286,16 +286,21 @@ static bool accept_text(const char *name, void *user)
 static void selector_navigation_and_confirmation(void **state)
 {
     (void)state;
-    char root[] = "/tmp/sulfur-selector-XXXXXX";
+    char root[1024];
+    assert_true(temporary_path(root, sizeof root, "selector-XXXXXX"));
     assert_non_null(mkdtemp(root));
-    char folder[128], file[128], excluded[128], hidden[128], multiline[128];
+    char folder[1088], file[1088], excluded[1088], hidden[1088], multiline[1088];
     snprintf(folder, sizeof folder, "%s/Folder", root);
     snprintf(file, sizeof file, "%s/Folder/blue sky.txt", root);
     snprintf(excluded, sizeof excluded, "%s/Folder/alpha.png", root);
     snprintf(hidden, sizeof hidden, "%s/Folder/.hidden.txt", root);
     assert_int_equal(mkdir(folder, 0700), 0);
     snprintf(multiline, sizeof multiline, "%s/Folder/a\nb.txt", root);
+#ifdef _WIN32
+    const char *paths[] = {file, excluded, hidden};
+#else
     const char *paths[] = {file, excluded, hidden, multiline};
+#endif
     for (size_t i = 0; i < sizeof paths / sizeof paths[0]; ++i) {
         FILE *stream = fopen(paths[i], "w");
         assert_non_null(stream);
@@ -412,9 +417,10 @@ static void selector_navigation_and_confirmation(void **state)
 static void selector_batched_loading(void **state)
 {
     (void)state;
-    char root[] = "/tmp/sulfur-selector-batch-XXXXXX";
+    char root[1024];
+    assert_true(temporary_path(root, sizeof root, "batch-XXXXXX"));
     assert_non_null(mkdtemp(root));
-    char path[128];
+    char path[1088];
     for (size_t i = 0; i < 260; ++i) {
         snprintf(path, sizeof path, "%s/%03zu", root, i);
         FILE *stream = fopen(path, "w");

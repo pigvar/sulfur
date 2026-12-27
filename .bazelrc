@@ -18,6 +18,8 @@ build:windows --copt=/DUNICODE
 build:windows --copt=/D_UNICODE
 build:windows --copt=/D_CRT_SECURE_NO_WARNINGS
 build:windows --copt=/D_CRT_NONSTDC_NO_WARNINGS
+build:windows --linkopt=/STACK:8388608
+build:windows --enable_runfiles
 
 build:debug --compilation_mode=dbg
 build:debug --conlyopt=-Wextra

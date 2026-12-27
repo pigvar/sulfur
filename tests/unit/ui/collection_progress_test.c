@@ -2,7 +2,7 @@
 #include <stddef.h>
 #include <setjmp.h>
 #include <cmocka.h>
-#include <linux/input-event-codes.h>
+#include "input/input_codes.h"
 #include <sulfur/ui.h>
 
 typedef struct fixture {

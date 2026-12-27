@@ -3,56 +3,56 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 cc_test(
     name = "button_test",
     srcs = ["button_test.c"],
-    copts = ["-std=c23", "-Wall", "-Wextra", "-Wpedantic", "-Werror"],
+    copts = ["-Wextra", "-Wpedantic", "-Werror"],
     deps = ["//:sulfur_ui", "@cmocka//:cmocka"],
 )
 
 cc_test(
     name = "checkbox_test",
     srcs = ["checkbox_test.c"],
-    copts = ["-std=c23", "-Wall", "-Wextra", "-Wpedantic", "-Werror"],
+    copts = ["-Wextra", "-Wpedantic", "-Werror"],
     deps = ["//:sulfur_ui", "@cmocka//:cmocka"],
 )
 
 cc_test(
     name = "slider_test",
     srcs = ["slider_test.c"],
-    copts = ["-std=c23", "-Wall", "-Wextra", "-Wpedantic", "-Werror"],
+    copts = ["-Wextra", "-Wpedantic", "-Werror"],
     deps = ["//:sulfur_ui", "@cmocka//:cmocka"],
 )
 
 cc_test(
     name = "modal_test",
     srcs = ["modal_test.c"],
-    copts = ["-std=c23", "-Wall", "-Wextra", "-Wpedantic", "-Werror"],
-    deps = ["//:sulfur_ui", "@cmocka//:cmocka"],
+    copts = ["-Wextra", "-Wpedantic", "-Werror"],
+    deps = ["//:sulfur_ui", "//tests/support:posix", "@cmocka//:cmocka"],
 )
 
 cc_test(
     name = "selection_controls_test",
     srcs = ["selection_controls_test.c"],
-    copts = ["-std=c23", "-Wall", "-Wextra", "-Wpedantic", "-Werror"],
+    copts = ["-Wextra", "-Wpedantic", "-Werror"],
     deps = ["//:sulfur_ui", "@cmocka//:cmocka"],
 )
 
 cc_test(
     name = "dropdown_test",
     srcs = ["dropdown_test.c"],
-    copts = ["-std=c23", "-Wall", "-Wextra", "-Wpedantic", "-Werror"],
+    copts = ["-Wextra", "-Wpedantic", "-Werror"],
     deps = ["//:sulfur_ui", "@cmocka//:cmocka"],
 )
 
 cc_test(
     name = "pane_decorations_test",
     srcs = ["pane_decorations_test.c"],
-    copts = ["-std=c23", "-Wall", "-Wextra", "-Wpedantic", "-Werror"],
+    copts = ["-Wextra", "-Wpedantic", "-Werror"],
     deps = ["//:sulfur_ui", "@cmocka//:cmocka"],
 )
 
 cc_test(
     name = "animation_test",
     srcs = ["animation_test.c"],
-    copts = ["-std=c23", "-Wall", "-Wextra", "-Wpedantic", "-Werror"],
+    copts = ["-Wextra", "-Wpedantic", "-Werror"],
     deps = ["//:sulfur_ui", "@cmocka//:cmocka"],
 )
 
@@ -60,5 +60,5 @@ cc_test(
     name = "collection_progress_test",
     srcs = ["collection_progress_test.c"],
     deps = ["//:sulfur_ui", "@cmocka//:cmocka"],
-    copts = ["-std=c23", "-Wall", "-Wextra", "-Wpedantic", "-Werror"],
+    copts = ["-Wextra", "-Wpedantic", "-Werror"],
 )

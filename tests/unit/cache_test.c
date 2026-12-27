@@ -1,13 +1,13 @@
 #define _POSIX_C_SOURCE 200809L
 #include <sulfur/cache.h>
 
-#include <pthread.h>
 #include <setjmp.h>
 #include <stdatomic.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <threads.h>
 #include <cmocka.h>
 
 #define OK SULFUR_STATUS_SUCCESS
@@ -432,7 +432,7 @@ static void test_allocation_failures(void **state)
 #endif
 
 struct concurrent_cache_fixture {
-    pthread_barrier_t start, publishing;
+    atomic_uint start, publishing;
     atomic_uint loads;
     sulfur_cache *cache;
     uint32_t class_id;
@@ -444,6 +444,12 @@ struct concurrent_cache_call {
     sulfur_status status;
 };
 
+static void arrive(atomic_uint *remaining)
+{
+    (void)atomic_fetch_sub(remaining, 1U);
+    while (atomic_load(remaining) != 0U) thrd_yield();
+}
+
 static sulfur_status load_concurrently(void *user, sulfur_cache *cache, sulfur_cache_entry *entry,
     const char *key, void **object, size_t *bytes)
 {
@@ -452,7 +458,7 @@ static sulfur_status load_concurrently(void *user, sulfur_cache *cache, sulfur_c
     (void)key;
     struct concurrent_cache_fixture *fixture = user;
     if (atomic_fetch_add(&fixture->loads, 1U) == 0U) {
-        (void)pthread_barrier_wait(&fixture->publishing);
+        arrive(&fixture->publishing);
     }
     *object = &fixture->loads;
     *bytes = sizeof(fixture->loads);
@@ -466,34 +472,32 @@ static sulfur_status destroy_concurrent_object(void *user, void *object)
     return OK;
 }
 
-static void *acquire_concurrently(void *user)
+static int acquire_concurrently(void *user)
 {
     struct concurrent_cache_call *call = user;
     struct concurrent_cache_fixture *fixture = call->fixture;
-    (void)pthread_barrier_wait(&fixture->start);
+    arrive(&fixture->start);
     call->status = sulfur_cache_acquire(fixture->cache, fixture->class_id, "shared", &call->entry);
-    return NULL;
+    return 0;
 }
 
 static void test_concurrent_workers(void **state)
 {
     (void)state;
-    struct concurrent_cache_fixture fixture = {0};
+    struct concurrent_cache_fixture fixture = {.start = 3U, .publishing = 2U};
     const sulfur_cache_class cls = {.name = "workers", .load = load_concurrently, .destroy = destroy_concurrent_object,
         .user = &fixture};
     assert_int_equal(sulfur_cache_create(NULL, &fixture.cache), OK);
     assert_int_equal(sulfur_cache_register_class(fixture.cache, &cls, &fixture.class_id), OK);
-    assert_int_equal(pthread_barrier_init(&fixture.start, NULL, 3U), 0);
-    assert_int_equal(pthread_barrier_init(&fixture.publishing, NULL, 2U), 0);
     struct concurrent_cache_call calls[] = {{.fixture = &fixture}, {.fixture = &fixture}};
-    pthread_t threads[2];
+    thrd_t threads[2];
     for (size_t i = 0; i < 2U; ++i) {
-        assert_int_equal(pthread_create(&threads[i], NULL, acquire_concurrently, &calls[i]), 0);
+        assert_int_equal(thrd_create(&threads[i], acquire_concurrently, &calls[i]), thrd_success);
     }
-    (void)pthread_barrier_wait(&fixture.start);
-    (void)pthread_barrier_wait(&fixture.publishing);
+    arrive(&fixture.start);
+    arrive(&fixture.publishing);
     for (size_t i = 0; i < 2U; ++i) {
-        assert_int_equal(pthread_join(threads[i], NULL), 0);
+        assert_int_equal(thrd_join(threads[i], NULL), thrd_success);
         assert_int_equal(calls[i].status, OK);
     }
     assert_int_equal(atomic_load(&fixture.loads), 1U);
@@ -501,8 +505,6 @@ static void test_concurrent_workers(void **state)
     sulfur_cache_release(calls[0].entry);
     sulfur_cache_release(calls[1].entry);
     assert_int_equal(sulfur_cache_destroy(fixture.cache), OK);
-    assert_int_equal(pthread_barrier_destroy(&fixture.start), 0);
-    assert_int_equal(pthread_barrier_destroy(&fixture.publishing), 0);
 }
 
 int main(void)

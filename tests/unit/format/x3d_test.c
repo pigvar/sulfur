@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <threads.h>
 #include <time.h>
 
 #define OPEN_X3D "<X3D profile='Immersive' version='4.0'>"
@@ -1642,10 +1643,12 @@ struct material_texture_fixture {
     bool cancelled;
 };
 
+#ifdef __linux__
 static bool cancel_material_texture(void *user)
 {
     return ((const struct material_texture_fixture *)user)->cancelled;
 }
+#endif
 
 static sulfur_status resolve_material_texture(const char *source, const char *reference, size_t maximum,
     void *user, sulfur_asset_resource *resource, sulfur_asset_location *location)
@@ -2275,6 +2278,9 @@ static void test_spatial_text_layout(void **state)
 {
     (void)state;
     const char *font_path = getenv("SULFUR_TEST_DEJAVU_SERIF");
+#ifdef _WIN32
+    if (font_path == NULL) skip();
+#endif
     assert_non_null(font_path);
     FILE *file = fopen(font_path, "rb");
     assert_non_null(file);
@@ -6854,7 +6860,7 @@ static void drain_scripts(sulfur_x3d_runtime *runtime,double time)
 {
     for (unsigned i = 0; i < 1000 && sulfur_x3d_runtime_scripts_pending(runtime); ++i) {
         assert_int_equal(sulfur_x3d_runtime_step(runtime,time,1),SULFUR_STATUS_SUCCESS);
-        (void)nanosleep(&(struct timespec){.tv_nsec = 1000000},NULL);
+        (void)thrd_sleep(&(struct timespec){.tv_nsec = 1000000},NULL);
     }
     const char *error = sulfur_x3d_runtime_script_error(runtime);
     if (error != NULL) print_error("%s\n",error);

@@ -9,9 +9,14 @@
 
 #include <stdlib.h>
 #include <string.h>
-#include <pthread.h>
+#include <threads.h>
 #include <time.h>
+#ifdef _WIN32
+#include <io.h>
+#include <windows.h>
+#else
 #include <unistd.h>
+#endif
 
 typedef struct score_event {
     int value;
@@ -199,10 +204,14 @@ static void test_loop_sources_and_timers(void **state)
     observed.now = 200U;
     assert_int_equal(sulfur_event_loop_poll(loop), SULFUR_STATUS_SUCCESS);
     assert_int_equal(observed.fired, 3U);
+    sulfur_event_source source = 0U;
+#ifdef _WIN32
+    assert_int_equal(sulfur_event_loop_add_source(loop, 0, SULFUR_EVENT_READABLE, NULL, source_callback, NULL,
+        &observed, &source), SULFUR_STATUS_UNSUPPORTED);
+#else
     int descriptors[2] = {-1, -1};
     assert_int_equal(pipe(descriptors), 0);
     observed.source_fd = descriptors[0];
-    sulfur_event_source source = 0U;
     assert_int_equal(sulfur_event_loop_add_source(loop, descriptors[0],
         SULFUR_EVENT_READABLE, NULL, source_callback, NULL, &observed, &source),
         SULFUR_STATUS_SUCCESS);
@@ -213,6 +222,7 @@ static void test_loop_sources_and_timers(void **state)
                      SULFUR_STATUS_SUCCESS);
     assert_int_equal(close(descriptors[0]), 0);
     assert_int_equal(close(descriptors[1]), 0);
+#endif
     assert_int_equal(sulfur_event_loop_stop(loop), SULFUR_STATUS_SUCCESS);
     assert_true(sulfur_event_loop_stopped(loop));
     sulfur_event_loop_destroy(loop);
@@ -224,12 +234,12 @@ typedef struct producer_state {
     score_event event;
 } producer_state;
 
-static void *producer(void *user)
+static int producer(void *user)
 {
     producer_state *state = user;
     assert_int_equal(sulfur_event_enqueue(state->events, &score_type,
                      &state->event), SULFUR_STATUS_SUCCESS);
-    return NULL;
+    return 0;
 }
 
 static void test_cross_thread_submission(void **state)
@@ -246,10 +256,10 @@ static void test_cross_thread_submission(void **state)
     assert_int_equal(sulfur_event_on(events, &score_type, 0, low_handler,
         &observed, &subscription), SULFUR_STATUS_SUCCESS);
     producer_state submitted = {.events = events, .event = {.value = 4}};
-    pthread_t thread;
-    assert_int_equal(pthread_create(&thread, NULL, producer, &submitted), 0);
+    thrd_t thread;
+    assert_int_equal(thrd_create(&thread, producer, &submitted), thrd_success);
     assert_int_equal(sulfur_event_loop_wait(loop), SULFUR_STATUS_SUCCESS);
-    assert_int_equal(pthread_join(thread, NULL), 0);
+    assert_int_equal(thrd_join(thread, NULL), thrd_success);
     size_t count = 0U;
     assert_int_equal(sulfur_event_loop_dispatch(loop, 0U, &count),
                      SULFUR_STATUS_SUCCESS);
@@ -373,6 +383,7 @@ static void test_payload_ownership_and_independent_contexts(void **state)
     sulfur_event_context_destroy(second);
 }
 
+#ifndef _WIN32
 typedef struct prepare_state {
     uint32_t prepares;
     uint32_t cancels;
@@ -403,14 +414,24 @@ static sulfur_status source_ready_cb(void *user, uint32_t readiness)
     ++state->readies;
     return SULFUR_STATUS_SUCCESS;
 }
+#endif
 
 static uint64_t thread_cpu_ns(void)
 {
+#ifdef _WIN32
+    FILETIME created, exited, kernel, user;
+    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+        return 0U;
+    }
+    return 100U * ((((uint64_t)kernel.dwHighDateTime << 32U) | kernel.dwLowDateTime) +
+        (((uint64_t)user.dwHighDateTime << 32U) | user.dwLowDateTime));
+#else
     struct timespec value = {0};
     if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &value) != 0) {
         return 0U;
     }
     return (uint64_t)value.tv_sec * 1000000000U + (uint64_t)value.tv_nsec;
+#endif
 }
 
 static void test_timer_reschedule_prepare_and_idle_cpu(void **state)
@@ -440,6 +461,7 @@ static void test_timer_reschedule_prepare_and_idle_cpu(void **state)
     assert_int_equal(sulfur_event_loop_poll(loop), SULFUR_STATUS_SUCCESS);
     assert_int_equal(clock_state.fired, 1U);
 
+#ifndef _WIN32
     int pipe_fds[2] = {-1, -1};
     assert_int_equal(pipe(pipe_fds), 0);
     prepare_state prep = {.fd = pipe_fds[0]};
@@ -462,6 +484,7 @@ static void test_timer_reschedule_prepare_and_idle_cpu(void **state)
                      SULFUR_STATUS_SUCCESS);
     assert_int_equal(close(pipe_fds[0]), 0);
     assert_int_equal(close(pipe_fds[1]), 0);
+#endif
     sulfur_event_loop_destroy(loop);
 
     assert_int_equal(sulfur_event_loop_create(events, NULL, &loop),

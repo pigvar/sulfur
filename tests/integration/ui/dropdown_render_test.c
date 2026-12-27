@@ -5,7 +5,7 @@
 
 #include <sulfur/ui.h>
 
-#include <linux/input-event-codes.h>
+#include "input/input_codes.h"
 #include <string.h>
 
 enum { width = 280, height = 192 };

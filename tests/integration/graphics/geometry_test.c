@@ -9,21 +9,20 @@
 #include <sulfur/format/x3d_static_scene.h>
 #include <sulfur/format/image.h>
 #include <sulfur/graphics_scene.h>
-#include <errno.h>
 #include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include <cmocka.h>
 
+#include "tests/support/posix.h"
+
 static void resolve_test_binary(char *out, size_t capacity)
 {
-    static const char rel[] = "examples/graphics/geometry";
+    static const char rel[] = "examples/graphics/geometry" EXECUTABLE;
     if (access(rel, X_OK) == 0) {
         snprintf(out, capacity, "%s", rel);
         return;
@@ -43,27 +42,6 @@ static void resolve_test_binary(char *out, size_t capacity)
         }
     }
     snprintf(out, capacity, "%s", rel);
-}
-
-static int run_binary(char *const argv[], bool clear_wayland)
-{
-    const pid_t pid = fork();
-    assert_true(pid >= 0);
-    if (pid == 0) {
-        if (clear_wayland) {
-            (void)setenv("WAYLAND_DISPLAY", "/nonexistent/sulfur-wayland.sock", 1);
-            (void)unsetenv("WAYLAND_SOCKET");
-            (void)unsetenv("DISPLAY");
-        }
-        execv(argv[0], argv);
-        _exit(127);
-    }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        assert_int_equal(errno, EINTR);
-    }
-    assert_true(WIFEXITED(status));
-    return WEXITSTATUS(status);
 }
 
 static void dispatch_all(geom_gallery *gallery)
@@ -140,7 +118,11 @@ static void test_cli_and_no_silent_fallback(void **state)
     assert_int_equal(run_binary(conflict, true), 2);
 
     char *no_wayland[] = {binary, "--frames", "1", NULL};
+#ifdef _WIN32
+    assert_int_equal(run_binary(no_wayland, true), 0);
+#else
     assert_int_not_equal(run_binary(no_wayland, true), 0);
+#endif
 
     char *trad_shortcut[] = {binary, "--traditional", "--headless", "--frames", "1", NULL};
     assert_int_equal(run_binary(trad_shortcut, true), 0);
@@ -304,10 +286,12 @@ static void test_navigation_resource_reuse_and_switching(void **state)
 static void test_native_window_if_available(void **state)
 {
     (void)state;
+#ifndef _WIN32
     const char *test_compositor = getenv("SULFUR_TEST_WAYLAND_DISPLAY");
     if (test_compositor != NULL && test_compositor[0] != '\0') {
         assert_int_equal(setenv("WAYLAND_DISPLAY", test_compositor, 1), 0);
     }
+#endif
 
     const geom_cli_options opts = {
         .initial_demo = GEOM_DEMO_PRIMITIVES,

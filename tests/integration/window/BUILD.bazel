@@ -6,7 +6,6 @@ cc_test(
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
     deps = ["//:sulfur_format_image", "//:sulfur_window"],
     tags = ["exclusive"],
-    target_compatible_with = ["@platforms//os:linux"],
 )
 
 cc_test(

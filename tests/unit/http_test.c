@@ -11,34 +11,49 @@
 #include <setjmp.h>
 #include <cmocka.h>
 
-#include <arpa/inet.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <threads.h>
+#include <time.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#undef near
+#undef far
+#define MSG_NOSIGNAL 0
+#define close closesocket
+typedef SOCKET socket_handle;
+typedef int transfer_size;
+#else
+#include <arpa/inet.h>
 #include <sys/socket.h>
 #include <sys/time.h>
-#include <time.h>
 #include <unistd.h>
+#define INVALID_SOCKET (-1)
+typedef int socket_handle;
+typedef size_t transfer_size;
+#endif
 
 typedef struct server {
-    int listener;
+    socket_handle listener;
     uint16_t port;
-    pthread_t worker;
+    thrd_t worker;
     atomic_uint requests;
 } server;
 
 static void pause_ms(long ms)
 {
     struct timespec delay = {.tv_sec = ms / 1000, .tv_nsec = ms % 1000 * 1000000};
-    nanosleep(&delay, NULL);
+    thrd_sleep(&delay, NULL);
 }
 
-static void reply_bytes(int client, const char *response, size_t left)
+static void reply_bytes(socket_handle client, const char *response, size_t left)
 {
     while (left != 0) {
-        const ssize_t sent = send(client, response, left, MSG_NOSIGNAL);
+        const long long sent = send(client, response, (transfer_size)left, MSG_NOSIGNAL);
         if (sent <= 0) {
             break;
         }
@@ -47,12 +62,12 @@ static void reply_bytes(int client, const char *response, size_t left)
     }
 }
 
-static void reply(int client, const char *response)
+static void reply(socket_handle client, const char *response)
 {
     reply_bytes(client, response, strlen(response));
 }
 
-static void reply_xml(int client, const char *body)
+static void reply_xml(socket_handle client, const char *body)
 {
     char header[160];
     snprintf(header, sizeof(header), "HTTP/1.1 200 OK\r\nContent-Type: model/x3d+xml\r\n"
@@ -61,12 +76,12 @@ static void reply_xml(int client, const char *body)
     reply(client, body);
 }
 
-static bool read_request(int client, char *buffer, size_t capacity)
+static bool read_request(socket_handle client, char *buffer, size_t capacity)
 {
     size_t used = 0;
     buffer[0] = '\0';
     while (used < capacity - 1) {
-        const ssize_t received = recv(client, buffer + used, capacity - 1 - used, 0);
+        const long long received = recv(client, buffer + used, (transfer_size)(capacity - 1 - used), 0);
         if (received <= 0) {
             return false;
         }
@@ -84,14 +99,18 @@ static bool read_request(int client, char *buffer, size_t capacity)
     return false;
 }
 
-static void *serve(void *user)
+static int serve(void *user)
 {
     server *local = user;
-    int client;
+    socket_handle client;
     unsigned scene_loads = 0;
-    while ((client = accept(local->listener, NULL, NULL)) >= 0) {
+    while ((client = accept(local->listener, NULL, NULL)) != INVALID_SOCKET) {
+#ifdef _WIN32
+        const DWORD timeout = 250;
+#else
         const struct timeval timeout = {.tv_usec = 250000};
-        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+#endif
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const void *)&timeout, sizeof(timeout));
         char request[4096] = {0};
         if (!read_request(client, request, sizeof(request))) {
             close(client);
@@ -301,7 +320,7 @@ static void *serve(void *user)
         }
         close(client);
     }
-    return NULL;
+    return 0;
 }
 
 static int server_start(void **state)
@@ -309,15 +328,19 @@ static int server_start(void **state)
     server *local = calloc(1, sizeof(*local));
     assert_non_null(local);
     atomic_init(&local->requests, 0);
+#ifdef _WIN32
+    WSADATA winsock;
+    assert_int_equal(WSAStartup(MAKEWORD(2, 2), &winsock), 0);
+#endif
     local->listener = socket(AF_INET, SOCK_STREAM, 0);
-    assert_true(local->listener >= 0);
+    assert_true(local->listener != INVALID_SOCKET);
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     assert_int_equal(bind(local->listener, (struct sockaddr *)&address, sizeof(address)), 0);
     socklen_t size = sizeof(address);
     assert_int_equal(getsockname(local->listener, (struct sockaddr *)&address, &size), 0);
     assert_int_equal(listen(local->listener, 8), 0);
     local->port = ntohs(address.sin_port);
-    assert_int_equal(pthread_create(&local->worker, NULL, serve, local), 0);
+    assert_int_equal(thrd_create(&local->worker, serve, local), thrd_success);
     *state = local;
     return 0;
 }
@@ -325,9 +348,15 @@ static int server_start(void **state)
 static int server_stop(void **state)
 {
     server *local = *state;
-    shutdown(local->listener, SHUT_RDWR);
-    pthread_join(local->worker, NULL);
+#ifdef _WIN32
     close(local->listener);
+    thrd_join(local->worker, NULL);
+    WSACleanup();
+#else
+    shutdown(local->listener, SHUT_RDWR);
+    thrd_join(local->worker, NULL);
+    close(local->listener);
+#endif
     free(local);
     return 0;
 }
@@ -452,9 +481,9 @@ static size_t upload(void *user, void *buffer, size_t capacity)
 
 static size_t upload_after_release(void *user, void *buffer, size_t capacity)
 {
-    pthread_mutex_t *gate = user;
-    pthread_mutex_lock(gate);
-    pthread_mutex_unlock(gate);
+    mtx_t *gate = user;
+    mtx_lock(gate);
+    mtx_unlock(gate);
     if (capacity != 0) {
         *(unsigned char *)buffer = 'a';
         return 1;
@@ -561,15 +590,16 @@ static void test_connection_reuse(void **state)
         assert_int_equal(response.body[0], value);
         sulfur_http_response_destroy(&response);
     }
-    pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_lock(&gate);
+    mtx_t gate;
+    assert_int_equal(mtx_init(&gate, mtx_plain), thrd_success);
+    mtx_lock(&gate);
     const sulfur_http_request_description desc = {.method = SULFUR_HTTP_POST, .upload = upload_after_release,
         .body_size = 1, .user = &gate};
     sulfur_http_request *active, *extra;
     const sulfur_status submitted = submit(*state, "method", client, &desc, &active);
     const sulfur_status limited = submit(*state, "method", client, NULL, &extra);
     const sulfur_status busy = sulfur_http_client_destroy(client);
-    pthread_mutex_unlock(&gate);
+    mtx_unlock(&gate);
     assert_int_equal(submitted, SULFUR_STATUS_SUCCESS);
     assert_int_equal(limited, SULFUR_STATUS_RESOURCE_BUSY);
     assert_null(extra);
@@ -578,7 +608,7 @@ static void test_connection_reuse(void **state)
     assert_int_equal(response.result, SULFUR_HTTP_COMPLETE);
     assert_int_equal(response.status_code, 200);
     sulfur_http_response_destroy(&response);
-    pthread_mutex_destroy(&gate);
+    mtx_destroy(&gate);
     assert_int_equal(sulfur_http_client_destroy(client), SULFUR_STATUS_SUCCESS);
 }
 
@@ -612,8 +642,12 @@ static void test_event_completion(void **state)
         }
         assert_int_equal(sulfur_http_request_attach_event_loop(request, loop, http_ready, &called),
             SULFUR_STATUS_SUCCESS);
-        for (unsigned step = 0; called == 0 && step < 4; ++step) {
+        struct timespec started, current;
+        assert_int_equal(timespec_get(&started, TIME_UTC), TIME_UTC);
+        current = started;
+        while (called == 0 && current.tv_sec - started.tv_sec < 3) {
             assert_int_equal(sulfur_event_loop_wait_timeout(loop, 500000000), SULFUR_STATUS_SUCCESS);
+            assert_int_equal(timespec_get(&current, TIME_UTC), TIME_UTC);
         }
         assert_int_equal(called, 1);
         assert_int_equal(sulfur_event_loop_poll(loop), SULFUR_STATUS_SUCCESS);
@@ -797,8 +831,6 @@ static void test_unicode_url_resolution(void **state)
         {"//other.test/café/色.png", "https://other.test/caf%C3%A9/%E8%89%B2.png"},
         {"https://other.test/café/色%2F%23.png?q=青&literal=%25",
          "https://other.test/caf%C3%A9/%E8%89%B2%2F%23.png?q=%E9%9D%92&literal=%25"},
-        {"https://other.test/caf%c3%a9/%E8%89%B2.png?q=%E9%9D%92&x=%252F",
-         "https://other.test/caf%c3%a9/%E8%89%B2.png?q=%E9%9D%92&x=%252F"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
         char *url = NULL;
@@ -806,6 +838,14 @@ static void test_unicode_url_resolution(void **state)
         assert_string_equal(url, cases[i].expected);
         free(url);
     }
+    const char *escaped = "https://other.test/caf%c3%a9/%E8%89%B2.png?q=%E9%9D%92&x=%252F";
+    char *resolved = NULL;
+    assert_int_equal(sulfur_url_resolve(base, escaped, &resolved), SULFUR_STATUS_SUCCESS);
+    /* Newer libcurl releases write the hexadecimal digits of an existing escape in upper case. */
+    if (strcmp(resolved, "https://other.test/caf%C3%A9/%E8%89%B2.png?q=%E9%9D%92&x=%252F") != 0) {
+        assert_string_equal(resolved, escaped);
+    }
+    free(resolved);
 
     sulfur_http_configuration http;
     sulfur_http_configuration_default(&http);

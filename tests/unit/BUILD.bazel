@@ -83,7 +83,7 @@ cc_test(
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
     deps = ["//:sulfur_event", "//:sulfur_format_asset", "//:sulfur_network", "//:sulfur_format_x3d_static_scene", "//examples/graphics:x3d_remote", "//examples/graphics:gltf_remote", "@cmocka//:cmocka"],
     env = {"NO_PROXY": "127.0.0.1"},
-    target_compatible_with = ["@platforms//os:linux"],
+    linkopts = select({"@platforms//os:windows": ["ws2_32.lib"], "//conditions:default": []}),
 )
 
 cc_test(

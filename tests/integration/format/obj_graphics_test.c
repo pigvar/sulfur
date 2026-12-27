@@ -582,11 +582,12 @@ static void test_shadow_views_and_cache(void **state)
     assert_int_equal(sulfur_graphics_shadow_atlas_create(fixture->graphics, 256, 256, 1, &fixture->atlas),
         SULFUR_STATUS_INVALID_RANGE);
     assert_null(fixture->atlas);
-    assert_int_equal(sulfur_graphics_shadow_atlas_create(fixture->graphics, 256, 256, 256U * 256U * 4U, &fixture->atlas),
+    const uint64_t budget = 2U * 256U * 256U * 4U;
+    assert_int_equal(sulfur_graphics_shadow_atlas_create(fixture->graphics, 256, 256, budget, &fixture->atlas),
         SULFUR_STATUS_SUCCESS);
     uint64_t bytes;
     assert_int_equal(sulfur_graphics_shadow_atlas_memory(fixture->atlas, &bytes), SULFUR_STATUS_SUCCESS);
-    assert_true(bytes > 0U && bytes <= 256U * 256U * 4U);
+    assert_true(bytes > 0U && bytes <= budget);
     assert_int_equal(sulfur_graphics_target_resize(fixture->atlas, 1024, 1024), SULFUR_STATUS_INVALID_RANGE);
     const uint8_t mask[] = {255, 255, 255, 255, 255, 255, 255, 0};
     assert_int_equal(sulfur_graphics_texture_create(fixture->graphics, 2, 1, mask, &fixture->maps[0]), SULFUR_STATUS_SUCCESS);

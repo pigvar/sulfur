@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <threads.h>
 #include <time.h>
 #include <cmocka.h>
 
@@ -2729,7 +2730,7 @@ static void test_x3d_script_geometry_pixels(void **state)
     assert_material_rgb(material_center(fixture,&scene,0,&draw),0,0,0);
     for (unsigned i = 0; i < 1000 && sulfur_x3d_runtime_scripts_pending(runtime); ++i) {
         assert_int_equal(sulfur_x3d_runtime_step(runtime,0,1),SULFUR_STATUS_SUCCESS);
-        (void)nanosleep(&(const struct timespec){.tv_nsec = 1000000},NULL);
+        (void)thrd_sleep(&(const struct timespec){.tv_nsec = 1000000},NULL);
     }
     assert_false(sulfur_x3d_runtime_scripts_pending(runtime));
     assert_null(sulfur_x3d_runtime_script_error(runtime));
@@ -2739,7 +2740,7 @@ static void test_x3d_script_geometry_pixels(void **state)
         SULFUR_STATUS_SUCCESS);
     for (unsigned i = 0; i < 1000 && sulfur_x3d_runtime_scripts_pending(runtime); ++i) {
         assert_int_equal(sulfur_x3d_runtime_step(runtime,1,1),SULFUR_STATUS_SUCCESS);
-        (void)nanosleep(&(const struct timespec){.tv_nsec = 1000000},NULL);
+        (void)thrd_sleep(&(const struct timespec){.tv_nsec = 1000000},NULL);
     }
     assert_false(sulfur_x3d_runtime_scripts_pending(runtime));
     assert_null(sulfur_x3d_runtime_script_error(runtime));
@@ -3821,7 +3822,7 @@ static void test_x3d_runtime_image_pixels(void **state)
     assert_int_equal(sulfur_graphics_scene_renderer_get_stats(scene.renderer,&initial),SULFUR_STATUS_SUCCESS);
     for (unsigned i = 0; i < 1000 && sulfur_x3d_runtime_scripts_pending(runtime); ++i) {
         assert_int_equal(sulfur_x3d_runtime_step(runtime,0,1),SULFUR_STATUS_SUCCESS);
-        (void)nanosleep(&(const struct timespec){.tv_nsec = 1000000},NULL);
+        (void)thrd_sleep(&(const struct timespec){.tv_nsec = 1000000},NULL);
     }
     assert_false(sulfur_x3d_runtime_scripts_pending(runtime));
     assert_null(sulfur_x3d_runtime_script_error(runtime));

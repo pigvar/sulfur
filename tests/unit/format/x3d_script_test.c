@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <threads.h>
 #include <time.h>
 
 static const char scene[] =
@@ -53,7 +54,7 @@ static void drain(sulfur_x3d_runtime *runtime, double time)
     assert_int_equal(sulfur_x3d_runtime_step(runtime, time, 1), SULFUR_STATUS_SUCCESS);
     for (size_t i = 0; i < 2000 && sulfur_x3d_runtime_scripts_pending(runtime); ++i) {
         assert_int_equal(sulfur_x3d_runtime_step(runtime, time, 1), SULFUR_STATUS_SUCCESS);
-        nanosleep(&(const struct timespec){.tv_nsec = 200000}, NULL);
+        thrd_sleep(&(const struct timespec){.tv_nsec = 200000}, NULL);
     }
     assert_false(sulfur_x3d_runtime_scripts_pending(runtime));
 }
@@ -259,7 +260,7 @@ static void document_drain(sulfur_scene_document_runtime *runtime, double time)
     sulfur_x3d_runtime *x3d = sulfur_scene_document_runtime_get_x3d(runtime);
     for (size_t i = 0; i < 2000 && sulfur_x3d_runtime_scripts_pending(x3d); ++i) {
         assert_int_equal(sulfur_scene_document_runtime_step(runtime, time, 1), SULFUR_STATUS_SUCCESS);
-        nanosleep(&(const struct timespec){.tv_nsec = 200000}, NULL);
+        thrd_sleep(&(const struct timespec){.tv_nsec = 200000}, NULL);
     }
     assert_false(sulfur_x3d_runtime_scripts_pending(x3d));
 }
@@ -510,7 +511,7 @@ static double run_large_scene(const char *text, const sulfur_execution_policy *p
         assert_int_equal(sulfur_x3d_runtime_step(runtime, time, 1), SULFUR_STATUS_SUCCESS);
         for (size_t step = 0; step < 5000 && sulfur_x3d_runtime_scripts_pending(runtime); ++step) {
             assert_int_equal(sulfur_x3d_runtime_step(runtime, time, 1), SULFUR_STATUS_SUCCESS);
-            nanosleep(&(const struct timespec){.tv_nsec = 1000000}, NULL);
+            thrd_sleep(&(const struct timespec){.tv_nsec = 1000000}, NULL);
         }
         assert_false(sulfur_x3d_runtime_scripts_pending(runtime));
     }

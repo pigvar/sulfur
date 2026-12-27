@@ -18,7 +18,7 @@ static sulfur_graphics_font *graphics_symbol_font(sulfur_graphics_context *conte
     if (!context->symbol_font_ready) {
         context->symbol_font_ready = true;
 #ifdef _WIN32
-        if (sulfur_font_load_default(&context->symbol_font.native) == SULFUR_STATUS_SUCCESS) {
+        if (font_load_symbols(&context->symbol_font.native) == SULFUR_STATUS_SUCCESS) {
             context->symbol_font.context = context;
         }
 #else

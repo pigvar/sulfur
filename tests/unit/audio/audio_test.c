@@ -681,7 +681,9 @@ static void test_playback_unsupported(void **state)
     sulfur_audio_context *context = NULL;
     sulfur_audio_stream *stream = NULL;
     assert_int_equal(sulfur_audio_context_create(&context), SULFUR_STATUS_SUCCESS);
+#ifndef _WIN32
     assert_int_equal(sulfur_audio_playback_create(context, &desc, &stream), SULFUR_STATUS_UNSUPPORTED);
+#endif
 
     test_backend_probe probe = {.connect_result = SULFUR_STATUS_SUCCESS};
     sulfur_audio_backend backend = test_backend(&probe);

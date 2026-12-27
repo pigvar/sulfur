@@ -2,7 +2,7 @@
 #include <sulfur/format/scene_document.h>
 #include <sulfur/format/image.h>
 
-#include <linux/input-event-codes.h>
+#include "input/input_codes.h"
 #include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+#include "tests/support/posix.h"
 #include <cmocka.h>
 
 #define SUCCESS SULFUR_STATUS_SUCCESS
@@ -743,10 +743,8 @@ static sulfur_status load_deferred_provider(const char *source, const char *refe
 static void test_shared_file_replacement(void **state)
 {
     (void)state;
-    const char *temporary = getenv("TEST_TMPDIR");
-    assert_non_null(temporary);
-    char path[4096];
-    assert_true(snprintf(path, sizeof(path), "%s/asset-XXXXXX", temporary) < (int)sizeof(path));
+    char path[1024];
+    assert_true(temporary_path(path, sizeof(path), "asset-XXXXXX"));
     int fd = mkstemp(path);
     assert_true(fd >= 0);
     assert_int_equal(write(fd, "old", 3), 3);

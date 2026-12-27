@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <threads.h>
 #include <time.h>
 
 static sulfur_status wait_for_maximized(sulfur_window_context *context,
@@ -31,7 +32,7 @@ static sulfur_status wait_for_maximized(sulfur_window_context *context,
             *reached = true;
             return SULFUR_STATUS_SUCCESS;
         }
-        (void)nanosleep(&delay, NULL);
+        (void)thrd_sleep(&delay, NULL);
     }
     return SULFUR_STATUS_SUCCESS;
 }
@@ -245,7 +246,7 @@ static sulfur_status present_paced_frames(sulfur_event_loop *loop, sulfur_window
 {
     struct timespec start;
     struct timespec end = {0};
-    sulfur_status status = clock_gettime(CLOCK_MONOTONIC, &start) == 0
+    sulfur_status status = timespec_get(&start, TIME_UTC) == TIME_UTC
         ? SULFUR_STATUS_SUCCESS : SULFUR_STATUS_INITIALIZATION_FAILED;
     uint32_t presented_frames = 0U;
     for (uint32_t attempt = 0U; status == SULFUR_STATUS_SUCCESS && presented_frames < frames &&
@@ -264,7 +265,7 @@ static sulfur_status present_paced_frames(sulfur_event_loop *loop, sulfur_window
         if (status == SULFUR_STATUS_SUCCESS) status = sulfur_event_loop_dispatch(loop, 0U, NULL);
     }
     if (status == SULFUR_STATUS_SUCCESS && presented_frames != frames) return SULFUR_STATUS_INITIALIZATION_FAILED;
-    if (status == SULFUR_STATUS_SUCCESS && clock_gettime(CLOCK_MONOTONIC, &end) != 0) {
+    if (status == SULFUR_STATUS_SUCCESS && timespec_get(&end, TIME_UTC) != TIME_UTC) {
         return SULFUR_STATUS_INITIALIZATION_FAILED;
     }
     *elapsed = (uint64_t)(end.tv_sec - start.tv_sec) * 1000000000U + (uint64_t)end.tv_nsec - (uint64_t)start.tv_nsec;
@@ -2417,6 +2418,10 @@ int main(int argc, char **argv)
         fprintf(stderr, "Headless material rendering test failed: %s\n", sulfur_status_string(headless_status));
         return 1;
     }
+#ifdef _WIN32
+    puts("Native windows are covered by win32_window_test");
+    return 0;
+#endif
     sulfur_window_context *context = NULL;
     sulfur_status status = sulfur_window_context_create(&context);
     if (status == SULFUR_STATUS_UNSUPPORTED) {
