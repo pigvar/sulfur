@@ -75,7 +75,7 @@
 #define HANIM_ENTRY(title, file, category) {title, HANIM file ".x3d", category, title, \
     "Web3D · Humanoid Animation", ARCHIVE_LICENSE, NULL}
 
-enum { SWITCH_RUNTIME_EXAMPLE = 128 };
+enum { SWITCH_RUNTIME_EXAMPLE = 128, KOREAN_MOTION_EXAMPLE = 154 };
 
 static const char mixed_inline_xml[] =
     "<X3D profile='Immersive' version='4.0'><Scene><Viewpoint position='0 0 6'/>"
@@ -302,7 +302,7 @@ static const struct gallery_entry {
     HANIM_ENTRY("BVH Conversion", "MotionAnimation/BvhConversion1", "HAnim joint animation"),
     HANIM_ENTRY("BVH Conversion Illustrated", "MotionAnimation/BvhConversion1Illustrated", "HAnim joint animation"),
     HANIM_ENTRY("Pirouette", "MotionAnimation/Pirouette", "HAnim joint animation"),
-    HANIM_ENTRY("Korean Character Motion", "Specifications/KoreanCharacterMotionAnnexD01Jin", "HAnimMotion"),
+    [KOREAN_MOTION_EXAMPLE] = HANIM_ENTRY("Korean Character Motion", "Specifications/KoreanCharacterMotionAnnexD01Jin", "HAnimMotion"),
     ENTRY("Background Color Array Animation", SCRIPTING, "BackgroundColorArrayAnimation", "ECMAScript", "Script-driven sky color"),
     ENTRY("Script Event Outputs", SCRIPTING, "ScriptNodeEventOutControlEcmaScript", "ECMAScript", "Typed output ROUTEs"),
     ENTRY("Kelp Forest Fish", "KelpForestExhibit/", "Fish", "Kelp Forest", "Animated polygon mesh"),
@@ -775,6 +775,19 @@ static void tick_sensors(void *user)
     state->sensor_status = finish_sensor_update(state,now,before,status);
 }
 
+static sulfur_status set_unauthored_frame_duration(const gallery *state,double duration)
+{
+    const sulfur_x3d_information *info = sulfur_x3d_get_information(state->document);
+    sulfur_status status = SULFUR_STATUS_SUCCESS;
+    for (uint32_t i = 0; status == SULFUR_STATUS_SUCCESS && i < info->node_count; ++i) {
+        const sulfur_x3d_node *node = sulfur_x3d_get_node(state->document,i);
+        if (node->use != NULL || strcmp(node->type,"HAnimMotion") != 0 ||
+            sulfur_x3d_find_field(state->document,i,"frameDuration") != NULL) continue;
+        status = sulfur_x3d_runtime_send(state->runtime,0,i,"set_frameDuration",SULFUR_X3D_SFTIME,&duration,1);
+    }
+    return status;
+}
+
 static sulfur_status cancel_scene_input(gallery *state)
 {
     state->scene_focus = false;
@@ -991,6 +1004,9 @@ static bool show_document(gallery *state, sulfur_scene_document *loaded)
     state->switch_rotation = 0;
     if (state->script_initializing || sensor_count != 0 || sulfur_x3d_runtime_sensor_count(runtime) != 0 ||
         sulfur_x3d_runtime_inline_count(runtime) != 0 || sulfur_x3d_runtime_motion_count(runtime) != 0) tick_sensors(state);
+    if (state->shown == KOREAN_MOTION_EXAMPLE && state->sensor_status == SULFUR_STATUS_SUCCESS) {
+        state->sensor_status = set_unauthored_frame_duration(state,1.0/30);
+    }
     const sulfur_x3d_scene_information *scene = sulfur_x3d_get_scene_information(model);
     struct gallery_diagnostics totals = {.unclassified = scene->dropped_diagnostic_count};
     for (size_t i = 0; i < scene->diagnostic_count; ++i) {
