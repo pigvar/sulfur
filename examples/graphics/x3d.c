@@ -760,10 +760,8 @@ static sulfur_status finish_sensor_update(gallery *state,double now,struct galle
     return status;
 }
 
-static void tick_sensors(void *user)
+static void step_sensors(gallery *state)
 {
-    gallery *state = user;
-    state->sensor_timer = 0;
     if (!state->scene_current || state->runtime == NULL) return;
     const double now = sensor_now(state);
     const struct gallery_scene_revision before = scene_revision(state);
@@ -773,6 +771,24 @@ static void tick_sensors(void *user)
         state->scene_dirty = state->redraw = true;
     }
     state->sensor_status = finish_sensor_update(state,now,before,status);
+}
+
+static void tick_sensors(void *user)
+{
+    gallery *state = user;
+    state->sensor_timer = 0;
+    step_sensors(state);
+}
+
+static bool motion_playing(const gallery *state)
+{
+    if (!state->scene_current || state->inspect || state->render_blocked) return false;
+    const uint32_t count = sulfur_x3d_runtime_motion_count(state->runtime);
+    for (uint32_t i = 0; i < count; ++i) {
+        sulfur_x3d_motion_information motion;
+        if (sulfur_x3d_runtime_get_motion(state->runtime,i,&motion) == SULFUR_STATUS_SUCCESS && motion.running) return true;
+    }
+    return false;
 }
 
 static sulfur_status set_unauthored_frame_duration(const gallery *state,double duration)
@@ -985,6 +1001,7 @@ static bool show_document(gallery *state, sulfur_scene_document *loaded)
     state->runtime_diagnostics = (struct gallery_diagnostics){0};
     state->script_initializing = sulfur_x3d_runtime_scripts_initializing(runtime);
     sulfur_x3d_runtime_trace(runtime,renderer == NULL);
+    sulfur_x3d_runtime_set_motion_blending(runtime,true);
     state->renderer = renderer;
     state->sensor_count = sensor_count;
     state->viewpoint = info.initial_viewpoint;
@@ -2526,6 +2543,12 @@ int main(int argc, char **argv)
             state.redraw = true;
         }
         STEP(navigation_tick(&state));
+        const bool playing = !info.minimized && motion_playing(&state);
+        bool paced = false;
+        if (status == SULFUR_STATUS_SUCCESS && playing) {
+            step_sensors(&state);
+            status = state.sensor_status;
+        }
         const bool loading = scene_loading(&state);
         const bool finite_render = limit != 0 && !loading;
         if (state.exercise && finite_render && state.scene_current && !info.minimized && frames == exercised_frames) {
@@ -2538,6 +2561,7 @@ int main(int argc, char **argv)
             bool presented = false;
             status = frame(&state, pane, &info, &presented);
             state.redraw |= !presented;
+            paced = playing && presented;
             if (status == SULFUR_STATUS_SUCCESS && presented && !loading && state.scene_current && state.report_summary) {
                 const sulfur_x3d_information *document = sulfur_x3d_get_information(state.document);
                 const sulfur_x3d_scene_information *scene_info = sulfur_x3d_get_scene_information(state.model);
@@ -2563,8 +2587,8 @@ int main(int argc, char **argv)
             }
         }
         if (status == SULFUR_STATUS_SUCCESS) {
-            status = finite_render && !info.minimized && !state.redraw ? sulfur_event_loop_poll(loop) :
-                loading || state.inline_load != NULL || state.redraw || state.animated || state.movement != 0 ?
+            status = paced || (finite_render && !info.minimized && !state.redraw) ? sulfur_event_loop_poll(loop) :
+                loading || playing || state.inline_load != NULL || state.redraw || state.animated || state.movement != 0 ?
                     sulfur_event_loop_wait_timeout(loop, 16666667) :
                 sulfur_event_loop_wait(loop);
         }

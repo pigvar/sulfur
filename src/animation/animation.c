@@ -156,6 +156,40 @@ sulfur_animation_frame_event sulfur_animation_frame_player_step(sulfur_animation
     return crossed && player->loop ? SULFUR_ANIMATION_FRAME_LOOPED : SULFUR_ANIMATION_FRAME_SAMPLED;
 }
 
+double sulfur_animation_frame_player_blend(const sulfur_animation_frame_player *player,
+    uint32_t frame_count, double time, uint32_t *next)
+{
+    if (player == NULL || next == NULL || !player->running || player->seek_pending || player->increment == 0 ||
+        !(player->duration > 0) || !isfinite(player->deadline) || !isfinite(time) ||
+        player->first >= frame_count || player->last >= frame_count || player->frame >= frame_count) {
+        return 0;
+    }
+    bool crossed;
+    const int32_t step = player->first > player->last && player->increment != INT32_MIN ?
+        -player->increment : player->increment;
+    *next = sulfur_animation_frame_advance(player->frame, player->first, player->last, step, false, &crossed);
+    return crossed ? 0 : fmin(1, fmax(0, 1 - (player->deadline - time) / player->duration));
+}
+
+sulfur_status sulfur_animation_blend_transform(const sulfur_spatial_transform *from,
+    const sulfur_spatial_transform *to, double fraction, sulfur_spatial_transform *transform)
+{
+    if (from == NULL || to == NULL || transform == NULL || !(fraction >= 0 && fraction <= 1)) {
+        return SULFUR_STATUS_INVALID_ARGUMENT;
+    }
+    sulfur_spatial_transform blended = *from;
+    const sulfur_status status = sulfur_quatd_slerp(from->rotation, to->rotation, fraction, &blended.rotation);
+    if (status != SULFUR_STATUS_SUCCESS) return status;
+    blended.translation.x += (to->translation.x - from->translation.x) * fraction;
+    blended.translation.y += (to->translation.y - from->translation.y) * fraction;
+    blended.translation.z += (to->translation.z - from->translation.z) * fraction;
+    blended.scale.x += (to->scale.x - from->scale.x) * fraction;
+    blended.scale.y += (to->scale.y - from->scale.y) * fraction;
+    blended.scale.z += (to->scale.z - from->scale.z) * fraction;
+    *transform = blended;
+    return SULFUR_STATUS_SUCCESS;
+}
+
 static uint32_t animation_upper_key(const void *keys, size_t stride, uint32_t count, double time)
 {
     uint32_t left = 0, right = count;

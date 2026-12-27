@@ -273,6 +273,28 @@ static void test_frame_player(void **state)
     assert_int_equal(player.frame, 0);
     assert_true(player.elapsed == 1);
 
+    uint32_t next = 9;
+    assert_true(sulfur_animation_frame_player_blend(&player, 3, 5, &next) == 0);
+    assert_true(fabs(sulfur_animation_frame_player_blend(&player, 3, 5.125, &next) - .25) < 1e-12);
+    assert_int_equal(next, 1);
+    assert_true(sulfur_animation_frame_player_blend(&player, 3, 9, &next) == 1);
+    sulfur_animation_frame_player last = player;
+    last.frame = 2;
+    assert_true(sulfur_animation_frame_player_blend(&last, 3, 5.25, &next) == 0);
+    last = player;
+    last.increment = 0;
+    assert_true(sulfur_animation_frame_player_blend(&last, 3, 5.25, &next) == 0);
+    assert_true(sulfur_animation_frame_player_blend(NULL, 3, 5.25, &next) == 0);
+
+    const sulfur_spatial_transform from = {.translation = {0, 2, 4}, .scale = {1, 1, 1}, .rotation = {0, 0, 0, 1}};
+    const sulfur_spatial_transform to = {.translation = {4, 2, 0}, .scale = {3, 1, 1}, .rotation = {0, 0, 1, 0}};
+    sulfur_spatial_transform blended;
+    assert_int_equal(sulfur_animation_blend_transform(&from, &to, .5, &blended), SULFUR_STATUS_SUCCESS);
+    assert_true(blended.translation.x == 2 && blended.translation.y == 2 && blended.translation.z == 2);
+    assert_true(blended.scale.x == 2 && blended.scale.y == 1);
+    assert_true(fabs(fabs(blended.rotation.z) - sqrt(.5)) < 1e-10 && fabs(fabs(blended.rotation.w) - sqrt(.5)) < 1e-10);
+    assert_int_equal(sulfur_animation_blend_transform(&from, &to, 1.5, &blended), SULFUR_STATUS_INVALID_ARGUMENT);
+
     const sulfur_animation_frames frames = {(double[]){3, SULFUR_MATH_PI_F64 / 2, 42}, 1, 3};
     const uint8_t components[] = {SULFUR_ANIMATION_TRANSLATE_X, SULFUR_ANIMATION_ROTATE_Z, SULFUR_ANIMATION_SCALE_Y};
     assert_int_equal(sulfur_animation_validate_transform_frames(frames, 0, components, 3, 50, true), SULFUR_STATUS_SUCCESS);
