@@ -78,10 +78,42 @@ sulfur_status sulfur_embed_sandbox_take_reply(sulfur_sandbox *sandbox, sulfur_st
     return embed_sandbox_decode_packet(reply.data, reply.size, &limits, value);
 }
 
-#ifndef _WIN32
-sulfur_status sulfur_embed_sandbox_worker_call(sulfur_sandbox_worker *worker, const char *name,
-    const sulfur_embed_value *arguments, size_t count, sulfur_embed_value *result)
+static void decode_diagnostic(const void *data, size_t size, const sulfur_embed_value_limits *limits,
+    sulfur_embed_diagnostic *diagnostic)
 {
+    sulfur_embed_value decoded = {0};
+    if (embed_sandbox_decode_packet(data, size, limits, &decoded) == SULFUR_STATUS_SUCCESS &&
+        decoded.kind == SULFUR_EMBED_ARRAY && decoded.as.array.count == 4) {
+        const sulfur_embed_value *fields = decoded.as.array.items;
+        if (fields[0].kind == SULFUR_EMBED_U64 && fields[1].kind == SULFUR_EMBED_I64 &&
+            fields[2].kind == SULFUR_EMBED_STRING && fields[3].kind == SULFUR_EMBED_STRING) {
+            diagnostic->kind = (sulfur_embed_error_kind)fields[0].as.u64;
+            diagnostic->native_code = fields[1].as.i64;
+            const size_t msg_len = fields[2].as.string.size < sizeof(diagnostic->message) - 1 ?
+                fields[2].as.string.size : sizeof(diagnostic->message) - 1;
+            const size_t det_len = fields[3].as.string.size < sizeof(diagnostic->detail) - 1 ?
+                fields[3].as.string.size : sizeof(diagnostic->detail) - 1;
+            if (msg_len != 0) {
+                memcpy(diagnostic->message, fields[2].as.string.data, msg_len);
+            }
+            diagnostic->message[msg_len] = '\0';
+            if (det_len != 0) {
+                memcpy(diagnostic->detail, fields[3].as.string.data, det_len);
+            }
+            diagnostic->detail[det_len] = '\0';
+        }
+    }
+    sulfur_embed_value_release(&decoded);
+}
+
+#ifndef _WIN32
+sulfur_status embed_sandbox_worker_call(sulfur_sandbox_worker *worker, const char *name,
+    const sulfur_embed_value *arguments, size_t count, sulfur_embed_value *result,
+    sulfur_embed_diagnostic *diagnostic)
+{
+    if (diagnostic != NULL) {
+        *diagnostic = (sulfur_embed_diagnostic){0};
+    }
     if (worker == NULL || name == NULL || result == NULL) {
         return SULFUR_STATUS_INVALID_ARGUMENT;
     }
@@ -110,8 +142,16 @@ sulfur_status sulfur_embed_sandbox_worker_call(sulfur_sandbox_worker *worker, co
     }
     if (status == SULFUR_STATUS_SUCCESS) {
         status = embed_sandbox_decode_packet(reply, size, &limits, result);
+    } else if (diagnostic != NULL && reply != NULL && size != 0) {
+        decode_diagnostic(reply, size, &limits, diagnostic);
     }
     free(reply);
     return status;
+}
+
+sulfur_status sulfur_embed_sandbox_worker_call(sulfur_sandbox_worker *worker, const char *name,
+    const sulfur_embed_value *arguments, size_t count, sulfur_embed_value *result)
+{
+    return embed_sandbox_worker_call(worker, name, arguments, count, result, NULL);
 }
 #endif

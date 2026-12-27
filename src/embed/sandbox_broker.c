@@ -151,7 +151,7 @@ sulfur_status sulfur_embed_sandbox_broker_remove(sulfur_embed_sandbox_broker *br
 }
 
 static sulfur_status invoke(sulfur_embed_sandbox_broker *broker, const sulfur_embed_value *request,
-    sulfur_embed_value *result)
+    sulfur_embed_value *result, sulfur_embed_diagnostic *diagnostic)
 {
     if (request->kind != SULFUR_EMBED_ARRAY || request->as.array.count != 2) {
         return SULFUR_STATUS_INVALID_ARGUMENT;
@@ -177,9 +177,9 @@ static sulfur_status invoke(sulfur_embed_sandbox_broker *broker, const sulfur_em
             return SULFUR_STATUS_INVALID_ARGUMENT;
         }
     }
-    sulfur_embed_diagnostic diagnostic = {0};
+    *diagnostic = (sulfur_embed_diagnostic){0};
     const sulfur_status status = binding.call(NULL, NULL, args->as.array.items, count, result,
-        &diagnostic, binding.user);
+        diagnostic, binding.user);
     const bool valid = binding.result == SULFUR_EMBED_SANDBOX_ANY_VALUE ?
         (unsigned)result->kind <= SULFUR_EMBED_BUFFER : result->kind == binding.result;
     return status == SULFUR_STATUS_SUCCESS && !valid ? SULFUR_STATUS_INVALID_PROGRAM : status;
@@ -219,9 +219,10 @@ sulfur_status sulfur_embed_sandbox_broker_handle(const void *request, size_t req
         }
     }
     sulfur_embed_value input = {0}, result = {0};
+    sulfur_embed_diagnostic diagnostic = {0};
     sulfur_status status = embed_sandbox_decode_packet(request, request_size, &limits, &input);
     if (status == SULFUR_STATUS_SUCCESS) {
-        status = invoke(broker, &input, &result);
+        status = invoke(broker, &input, &result, &diagnostic);
     }
     if (status == SULFUR_STATUS_SUCCESS) {
         status = embed_sandbox_encode_packet(&result, &limits, reply, capacity, reply_size);
@@ -233,6 +234,20 @@ sulfur_status sulfur_embed_sandbox_broker_handle(const void *request, size_t req
             broker->pending_size = request_size;
             broker->pending_result = result;
             result = (sulfur_embed_value){0};
+        }
+    } else if (diagnostic.kind != SULFUR_EMBED_ERROR_NONE || diagnostic.message[0] != '\0' ||
+        diagnostic.detail[0] != '\0') {
+        const sulfur_embed_value fields[] = {
+            {.kind = SULFUR_EMBED_U64, .as.u64 = (uint64_t)diagnostic.kind},
+            {.kind = SULFUR_EMBED_I64, .as.i64 = diagnostic.native_code},
+            {.kind = SULFUR_EMBED_STRING,
+                .as.string = {diagnostic.message, strnlen(diagnostic.message, sizeof(diagnostic.message))}},
+            {.kind = SULFUR_EMBED_STRING,
+                .as.string = {diagnostic.detail, strnlen(diagnostic.detail, sizeof(diagnostic.detail))}},
+        };
+        const sulfur_embed_value encoded = {.kind = SULFUR_EMBED_ARRAY, .as.array = {fields, 4}};
+        if (embed_sandbox_encode_packet(&encoded, &limits, reply, capacity, reply_size) != SULFUR_STATUS_SUCCESS) {
+            *reply_size = 0;
         }
     }
     sulfur_embed_value_release(&result);

@@ -21,6 +21,9 @@ struct sulfur_sandbox_worker;
 void *sandbox_worker_reply(struct sulfur_sandbox_worker *worker, size_t size);
 sulfur_status embed_sandbox_submit_packet(struct sulfur_sandbox *sandbox, const sulfur_embed_value *request,
     embed_encode_callable callable, void *user);
+sulfur_status embed_sandbox_worker_call(struct sulfur_sandbox_worker *worker, const char *name,
+    const sulfur_embed_value *arguments, size_t count, sulfur_embed_value *result,
+    sulfur_embed_diagnostic *diagnostic);
 
 #include <threads.h>
 
