@@ -8,6 +8,7 @@
 #include "graphics/custom_post_vert_spirv.h"
 #include "compute/compute_internal.h"
 #include "graphics/draw_vert_spirv.h"
+#include "graphics/primitive_vert_spirv.h"
 #include "graphics/draw_frag_spirv.h"
 #include "graphics/geometry_vert_spirv.h"
 #include "graphics/geometry_frag_spirv.h"
@@ -3055,8 +3056,8 @@ static sulfur_status graphics_make_pipeline(sulfur_graphics_target *target)
         }
     }
     const VkPushConstantRange push_range = {
-        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-        .size = 8U * sizeof(uint32_t),
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+        .size = 6U * sizeof(uint32_t),
     };
     const VkPipelineLayoutCreateInfo layout_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
@@ -3071,8 +3072,8 @@ static sulfur_status graphics_make_pipeline(sulfur_graphics_target *target)
     }
     const VkShaderModuleCreateInfo vertex_info = {
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = sizeof(sulfur_graphics_vert_spirv),
-        .pCode = (const uint32_t *)sulfur_graphics_vert_spirv,
+        .codeSize = sizeof(sulfur_graphics_primitive_vert_spirv),
+        .pCode = (const uint32_t *)sulfur_graphics_primitive_vert_spirv,
     };
     const VkShaderModuleCreateInfo fragment_info = {
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
@@ -4703,7 +4704,7 @@ sulfur_status sulfur_graphics_target_create(sulfur_graphics_context *context,
     VkDevice device = context->device->logical;
     const VkDescriptorSetLayoutBinding bindings[3] = {
         {.binding = 0U, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-         .descriptorCount = 1U, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
+         .descriptorCount = 1U, .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT},
         {.binding = 1U, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
          .descriptorCount = 1U, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
         {.binding = 2U, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -5241,7 +5242,7 @@ static sulfur_status graphics_offscreen_target_create(
     created->budget = budget;
     const VkDescriptorSetLayoutBinding bindings[3] = {
         {.binding = 0U, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-         .descriptorCount = 1U, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
+         .descriptorCount = 1U, .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT},
         {.binding = 1U, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
          .descriptorCount = 1U, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
         {.binding = 2U, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -11226,10 +11227,10 @@ static void graphics_record_primitives(sulfur_graphics_target *target,
                             target->pipeline_layout, 0U, 1U, &target->descriptor_set,
                             0U, NULL);
     const struct {
-        uint32_t start, count, encoding, padding[2];
+        uint32_t encoding, padding[2];
         float scale, center[2];
     } push = {
-        .start = start, .count = end - start, .encoding = srgb,
+        .encoding = srgb,
         .padding = {target->transmission_padding[0], target->transmission_padding[1]},
         .scale = target->transmission_projection_scale > 0.f ? target->transmission_projection_scale : 1.f,
         .center = {
@@ -11238,8 +11239,8 @@ static void graphics_record_primitives(sulfur_graphics_target *target,
         },
     };
     vkCmdPushConstants(target->command_buffer, target->pipeline_layout,
-                       VK_SHADER_STAGE_FRAGMENT_BIT, 0U, sizeof(push), &push);
-    vkCmdDraw(target->command_buffer, 3U, 1U, 0U, 0U);
+                       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0U, sizeof(push), &push);
+    vkCmdDraw(target->command_buffer, 6U * (end - start), 1U, 6U * start, 0U);
 }
 
 static enum sulfur_graphics_geometry_pipeline geometry_pipeline(const struct sulfur_graphics_draw *draw)
