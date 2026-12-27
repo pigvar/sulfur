@@ -2,7 +2,7 @@
 set -euo pipefail
 
 source=$(realpath "${BASH_SOURCE[0]}")
-if [[ "$OSTYPE" == msys* ]]; then
+if [[ "$OSTYPE" == msys* || "$OSTYPE" == cygwin* ]]; then
     PATH="$PATH:/mingw64/bin"
     source=$(sed -n "s|^$TEST_WORKSPACE/${BASH_SOURCE[0]} ||p" "$TEST_SRCDIR/MANIFEST")
     source=$(cygpath -u "$source")
