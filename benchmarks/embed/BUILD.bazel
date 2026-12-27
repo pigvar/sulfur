@@ -1,4 +1,5 @@
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
 cc_binary(
     name = "embedding",
@@ -6,4 +7,31 @@ cc_binary(
     copts = ["-std=c23", "-Wall", "-Wextra", "-Wpedantic", "-Werror"],
     deps = ["//:sulfur_embed_javascript", "//:sulfur_embed_python", "//examples/embed:sandbox_workloads"],
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+)
+
+genrule(
+    name = "compute_workload_wasm",
+    srcs = ["compute_workload.c", "compute_workload.h"],
+    outs = ["compute_workload.wasm"],
+    cmd = select({
+        "@platforms//os:windows": "\"$$(dirname \"$$(cygpath '$(CC)')\")/clang\"",
+        "//conditions:default": "clang",
+    }) + " --target=wasm32 -std=c23 -O2 -fno-builtin -nostdlib -I. -Wl,--no-entry $(location compute_workload.c) -o $@",
+    toolchains = ["@rules_cc//cc:current_cc_toolchain"],
+)
+
+cc_library(
+    name = "compute_workload",
+    srcs = ["compute_workload.c"],
+    hdrs = ["compute_workload.h"],
+    copts = ["-Wextra", "-Wpedantic", "-Werror"],
+)
+
+cc_binary(
+    name = "webassembly",
+    srcs = ["webassembly.c"],
+    args = ["$(rootpath :compute_workload_wasm)"],
+    copts = ["-Wextra", "-Wpedantic", "-Werror"],
+    data = [":compute_workload_wasm"],
+    deps = [":compute_workload", "//:sulfur_embed_webassembly"],
 )

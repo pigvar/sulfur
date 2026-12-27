@@ -528,7 +528,7 @@ cc_library(
     ], exclude = [
         "core/iwasm/common/wasm_application.c",
     ]) + [
-        "core/iwasm/interpreter/wasm_interp_classic.c",
+        "core/iwasm/interpreter/wasm_interp_fast.c",
         "core/iwasm/interpreter/wasm_loader.c",
         "core/iwasm/interpreter/wasm_runtime.c",
     ] + select({
@@ -568,8 +568,8 @@ cc_library(
         "//conditions:default": ["core/shared/platform/linux"],
     }),
     copts = select({
-        "@platforms//os:windows": ["/clang:-std=gnu11", "/clang:-Wno-error", "/clang:-Wno-pedantic"],
-        "//conditions:default": ["-std=gnu11", "-Wno-error", "-Wno-pedantic"],
+        "@platforms//os:windows": ["/clang:-std=gnu11", "/clang:-Wno-error", "/clang:-Wno-pedantic", "/O2"],
+        "//conditions:default": ["-std=gnu11", "-Wno-error", "-Wno-pedantic", "-O2"],
     }),
     local_defines = [
         "BH_MALLOC=wasm_runtime_malloc",
@@ -577,6 +577,7 @@ cc_library(
         "WASM_DISABLE_HW_BOUND_CHECK=1",
         "WASM_DISABLE_STACK_HW_BOUND_CHECK=1",
         "WASM_ENABLE_INTERP=1",
+        "WASM_ENABLE_FAST_INTERP=1",
         "WASM_ENABLE_BULK_MEMORY=1",
         "WASM_ENABLE_REF_TYPES=1",
         "WASM_ENABLE_INSTRUCTION_METERING=1",
@@ -586,6 +587,9 @@ cc_library(
             "BH_PLATFORM_WINDOWS",
             "COMPILING_WASM_RUNTIME_API",
             "HAVE_STRUCT_TIMESPEC",
+            # The fast interpreter meters instructions only with computed goto, which WAMR
+            # enables by itself only when __GNUC__ is defined. clang-cl does not define it.
+            "WASM_ENABLE_LABELS_AS_VALUES=1",
             "WASM_RUNTIME_API_EXTERN=",
             "_WINSOCK_DEPRECATED_NO_WARNINGS",
         ],
