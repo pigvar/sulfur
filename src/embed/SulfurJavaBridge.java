@@ -297,7 +297,12 @@ public final class SulfurJavaBridge extends ClassLoader {
         try {
             return selected.invoke(null, converted);
         } catch (InvocationTargetException exception) {
-            throw exception.getCause();
+            Throwable cause = exception.getCause();
+            /* Artifacts reach the bridge by reflection, which wraps the exception of a failed host call again. */
+            while (cause instanceof InvocationTargetException && cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            throw cause;
         }
     }
 }

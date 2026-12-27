@@ -151,7 +151,7 @@ sulfur_status sulfur_embed_sandbox_broker_remove(sulfur_embed_sandbox_broker *br
 }
 
 static sulfur_status invoke(sulfur_embed_sandbox_broker *broker, const sulfur_embed_value *request,
-    sulfur_embed_value *result)
+    sulfur_embed_value *result, sulfur_embed_diagnostic *diagnostic)
 {
     if (request->kind != SULFUR_EMBED_ARRAY || request->as.array.count != 2) {
         return SULFUR_STATUS_INVALID_ARGUMENT;
@@ -177,9 +177,8 @@ static sulfur_status invoke(sulfur_embed_sandbox_broker *broker, const sulfur_em
             return SULFUR_STATUS_INVALID_ARGUMENT;
         }
     }
-    sulfur_embed_diagnostic diagnostic = {0};
     const sulfur_status status = binding.call(NULL, NULL, args->as.array.items, count, result,
-        &diagnostic, binding.user);
+        diagnostic, binding.user);
     const bool valid = binding.result == SULFUR_EMBED_SANDBOX_ANY_VALUE ?
         (unsigned)result->kind <= SULFUR_EMBED_BUFFER : result->kind == binding.result;
     return status == SULFUR_STATUS_SUCCESS && !valid ? SULFUR_STATUS_INVALID_PROGRAM : status;
@@ -195,7 +194,8 @@ static void drop_pending(sulfur_embed_sandbox_broker *broker)
 
 /* A result larger than the reply buffer is kept with a copy of its request and reported as INVALID_RANGE with the
  * size it needs. The sandbox then repeats the same request with a buffer of that size, and the kept result is
- * encoded without calling the binding again. */
+ * encoded without calling the binding again. When a binding fails with a message, the reply is that message as an
+ * encoded string, or empty if it does not fit. */
 sulfur_status sulfur_embed_sandbox_broker_handle(const void *request, size_t request_size, void *reply,
     size_t capacity, size_t *reply_size, void *user)
 {
@@ -221,7 +221,16 @@ sulfur_status sulfur_embed_sandbox_broker_handle(const void *request, size_t req
     sulfur_embed_value input = {0}, result = {0};
     sulfur_status status = embed_sandbox_decode_packet(request, request_size, &limits, &input);
     if (status == SULFUR_STATUS_SUCCESS) {
-        status = invoke(broker, &input, &result);
+        sulfur_embed_diagnostic diagnostic = {0};
+        status = invoke(broker, &input, &result, &diagnostic);
+        const size_t length = strnlen(diagnostic.message, sizeof(diagnostic.message) - 1);
+        if (status != SULFUR_STATUS_SUCCESS && length != 0) {
+            const sulfur_embed_value message = {.kind = SULFUR_EMBED_STRING,
+                .as.string = {diagnostic.message, length}};
+            if (embed_sandbox_encode_packet(&message, &limits, reply, capacity, reply_size) != SULFUR_STATUS_SUCCESS) {
+                *reply_size = 0;
+            }
+        }
     }
     if (status == SULFUR_STATUS_SUCCESS) {
         status = embed_sandbox_encode_packet(&result, &limits, reply, capacity, reply_size);

@@ -495,12 +495,10 @@ static sulfur_status windows_broker_call(sulfur_embed_context *context, void *ob
     if (status == SULFUR_STATUS_SUCCESS) {
         status = embed_sandbox_decode_packet(reply, reply_size, &limits, result);
     }
-    free(reply);
     if (status != SULFUR_STATUS_SUCCESS) {
-        diagnostic->kind = status == SULFUR_STATUS_UNSUPPORTED ? SULFUR_EMBED_ERROR_POLICY : SULFUR_EMBED_ERROR_RUNTIME;
-        snprintf(diagnostic->message, sizeof(diagnostic->message), "Broker call failed for %s (%s)",
-            endpoint->name, sulfur_status_string(status));
+        embed_sandbox_call_failed(endpoint->name, status, reply, reply_size, &limits, diagnostic);
     }
+    free(reply);
     return status;
 }
 

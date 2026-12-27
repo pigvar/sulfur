@@ -3,6 +3,7 @@
 #include "embed_internal.h"
 #include "src/sandbox/transport.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -78,9 +79,53 @@ sulfur_status sulfur_embed_sandbox_take_reply(sulfur_sandbox *sandbox, sulfur_st
     return embed_sandbox_decode_packet(reply.data, reply.size, &limits, value);
 }
 
+static size_t utf8_length(const unsigned char *text, size_t size)
+{
+    const unsigned char lead = text[0];
+    if (lead < 0x80) return 1;
+    const size_t length = lead >= 0xc2 && lead <= 0xdf ? 2 : (lead & 0xf0) == 0xe0 ? 3 :
+        lead >= 0xf0 && lead <= 0xf4 ? 4 : 0;
+    if (length == 0 || length > size) return 0;
+    for (size_t i = 1; i < length; ++i) {
+        if ((text[i] & 0xc0) != 0x80) return 0;
+    }
+    /* Overlong forms, surrogates and values past U+10FFFF. */
+    return (lead == 0xe0 && text[1] < 0xa0) || (lead == 0xed && text[1] > 0x9f) ||
+        (lead == 0xf0 && text[1] < 0x90) || (lead == 0xf4 && text[1] > 0x8f) ? 0 : length;
+}
+
+void embed_sandbox_call_failed(const char *name, sulfur_status status, const void *reply, size_t size,
+    const sulfur_embed_value_limits *limits, sulfur_embed_diagnostic *diagnostic)
+{
+    diagnostic->kind = status == SULFUR_STATUS_UNSUPPORTED ? SULFUR_EMBED_ERROR_POLICY : SULFUR_EMBED_ERROR_RUNTIME;
+    sulfur_embed_value value = {0};
+    if (reply != NULL && size != 0 &&
+        embed_sandbox_decode_packet(reply, size, limits, &value) == SULFUR_STATUS_SUCCESS &&
+        value.kind == SULFUR_EMBED_STRING && value.as.string.size != 0 &&
+        value.as.string.size < sizeof(diagnostic->message) &&
+        memchr(value.as.string.data, '\0', value.as.string.size) == NULL) {
+        /* A message cut at the diagnostic's size can end inside a character, which Python refuses to raise. */
+        const unsigned char *text = (const unsigned char *)value.as.string.data;
+        for (size_t i = 0; i < value.as.string.size;) {
+            const size_t length = utf8_length(text + i, value.as.string.size - i);
+            if (length == 0) {
+                diagnostic->message[i++] = '?';
+            } else {
+                memcpy(diagnostic->message + i, text + i, length);
+                i += length;
+            }
+        }
+        diagnostic->message[value.as.string.size] = '\0';
+    } else {
+        snprintf(diagnostic->message, sizeof(diagnostic->message), "Broker call failed for %s (%s)",
+            name, sulfur_status_string(status));
+    }
+    sulfur_embed_value_release(&value);
+}
+
 #ifndef _WIN32
-sulfur_status sulfur_embed_sandbox_worker_call(sulfur_sandbox_worker *worker, const char *name,
-    const sulfur_embed_value *arguments, size_t count, sulfur_embed_value *result)
+sulfur_status embed_sandbox_worker_call(sulfur_sandbox_worker *worker, const char *name,
+    const sulfur_embed_value *arguments, size_t count, sulfur_embed_value *result, sulfur_embed_diagnostic *diagnostic)
 {
     if (worker == NULL || name == NULL || result == NULL) {
         return SULFUR_STATUS_INVALID_ARGUMENT;
@@ -110,8 +155,16 @@ sulfur_status sulfur_embed_sandbox_worker_call(sulfur_sandbox_worker *worker, co
     }
     if (status == SULFUR_STATUS_SUCCESS) {
         status = embed_sandbox_decode_packet(reply, size, &limits, result);
+    } else if (diagnostic != NULL) {
+        embed_sandbox_call_failed(name, status, reply, size, &limits, diagnostic);
     }
     free(reply);
     return status;
+}
+
+sulfur_status sulfur_embed_sandbox_worker_call(sulfur_sandbox_worker *worker, const char *name,
+    const sulfur_embed_value *arguments, size_t count, sulfur_embed_value *result)
+{
+    return embed_sandbox_worker_call(worker, name, arguments, count, result, NULL);
 }
 #endif
