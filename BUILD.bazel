@@ -2115,6 +2115,7 @@ py_test(
     args = ["--negative-only"],
     data = [
         "MODULE.bazel",
+        "src/distribution/archives.bzl",
         "src/distribution/libraries.bzl",
     ] + glob(["include/sulfur/**/*.h"]),
 )

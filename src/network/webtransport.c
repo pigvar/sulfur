@@ -1070,6 +1070,10 @@ sulfur_status sulfur_webtransport_endpoint_poll(sulfur_webtransport_endpoint *en
         if (bytes < 0) {
 #ifdef _WIN32
             const int error = WSAGetLastError();
+            /* Windows reports an earlier datagram to a closed peer here. Other peers still have packets waiting. */
+            if (error == WSAECONNRESET) {
+                continue;
+            }
             if (error == WSAEWOULDBLOCK || error == WSAEINTR) {
 #else
             if (errno == EAGAIN || errno == EINTR) {
