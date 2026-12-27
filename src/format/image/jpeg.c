@@ -784,15 +784,16 @@ static sulfur_status jpeg_color(jpeg_decoder *decoder, unsigned order[JPEG_CHANN
     return SULFUR_STATUS_SUCCESS;
 }
 
+/* Indexed by frequency, then by sample. */
 static const double jpeg_idct_basis[JPEG_SIDE][JPEG_SIDE] = {
-    {0.353553390593, 0.490392640202, 0.461939766256, 0.415734806151, 0.353553390593, 0.277785116510, 0.191341716183, 0.097545161008},
-    {0.353553390593, 0.415734806151, 0.191341716183, -0.097545161008, -0.353553390593, -0.490392640202, -0.461939766256, -0.277785116510},
-    {0.353553390593, 0.277785116510, -0.191341716183, -0.490392640202, -0.353553390593, 0.097545161008, 0.461939766256, 0.415734806151},
-    {0.353553390593, 0.097545161008, -0.461939766256, -0.277785116510, 0.353553390593, 0.415734806151, -0.191341716183, -0.490392640202},
-    {0.353553390593, -0.097545161008, -0.461939766256, 0.277785116510, 0.353553390593, -0.415734806151, -0.191341716183, 0.490392640202},
-    {0.353553390593, -0.277785116510, -0.191341716183, 0.490392640202, -0.353553390593, -0.097545161008, 0.461939766256, -0.415734806151},
-    {0.353553390593, -0.415734806151, 0.191341716183, 0.097545161008, -0.353553390593, 0.490392640202, -0.461939766256, 0.277785116510},
-    {0.353553390593, -0.490392640202, 0.461939766256, -0.415734806151, 0.353553390593, -0.277785116510, 0.191341716183, -0.097545161008},
+    {0.353553390593, 0.353553390593, 0.353553390593, 0.353553390593, 0.353553390593, 0.353553390593, 0.353553390593, 0.353553390593},
+    {0.490392640202, 0.415734806151, 0.277785116510, 0.097545161008, -0.097545161008, -0.277785116510, -0.415734806151, -0.490392640202},
+    {0.461939766256, 0.191341716183, -0.191341716183, -0.461939766256, -0.461939766256, -0.191341716183, 0.191341716183, 0.461939766256},
+    {0.415734806151, -0.097545161008, -0.490392640202, -0.277785116510, 0.277785116510, 0.490392640202, 0.097545161008, -0.415734806151},
+    {0.353553390593, -0.353553390593, -0.353553390593, 0.353553390593, 0.353553390593, -0.353553390593, -0.353553390593, 0.353553390593},
+    {0.277785116510, -0.490392640202, 0.097545161008, 0.415734806151, -0.415734806151, -0.097545161008, 0.490392640202, -0.277785116510},
+    {0.191341716183, -0.461939766256, 0.461939766256, -0.191341716183, -0.191341716183, 0.461939766256, -0.461939766256, 0.191341716183},
+    {0.097545161008, -0.277785116510, 0.415734806151, -0.490392640202, 0.490392640202, -0.415734806151, 0.277785116510, -0.097545161008},
 };
 
 static uint8_t jpeg_sample_byte(double value)
@@ -800,42 +801,65 @@ static uint8_t jpeg_sample_byte(double value)
     return value <= 0.0 ? 0U : value >= 255.0 ? 255U : (uint8_t)(value + .5);
 }
 
+static bool jpeg_any_nonzero(const int16_t *values, size_t count)
+{
+    unsigned any = 0U;
+    for (size_t i = 0U; i < count; ++i) {
+        any |= (uint16_t)values[i];
+    }
+    return any != 0U;
+}
+
 static void jpeg_reconstruct_block(const int16_t *block, const uint16_t *quantization,
     uint8_t *samples, size_t stride, size_t width, size_t height)
 {
-    bool only_dc = true;
-    for (size_t i = 1U; i < JPEG_BLOCK; ++i) {
-        if (block[i] != 0) {
-            only_dc = false;
-            break;
+    double horizontal[JPEG_SIDE][JPEG_SIDE];
+    size_t used[JPEG_SIDE], used_count = 0U;
+    for (size_t row = 0U; row < JPEG_SIDE; ++row) {
+        const int16_t *coefficients = block + row * JPEG_SIDE;
+        if (!jpeg_any_nonzero(coefficients, JPEG_SIDE)) {
+            continue;
         }
+        double *sums = horizontal[row];
+        memset(sums, 0, sizeof(horizontal[row]));
+        for (size_t k = 0U; k < JPEG_SIDE; ++k) {
+            if (coefficients[k] != 0) {
+                const double value = (double)coefficients[k] * quantization[row * JPEG_SIDE + k];
+                for (size_t x = 0U; x < JPEG_SIDE; ++x) {
+                    sums[x] += value * jpeg_idct_basis[k][x];
+                }
+            }
+        }
+        used[used_count++] = row;
     }
-    if (only_dc) {
+    if (used_count == 0U || (used_count == 1U && used[0] == 0U && !jpeg_any_nonzero(block + 1U, JPEG_SIDE - 1U))) {
         const uint8_t value = jpeg_sample_byte(128.0 + (double)block[0] * quantization[0] / 8.0);
         for (size_t y = 0U; y < height; ++y) {
             memset(samples + y * stride, value, width);
         }
         return;
     }
-    double horizontal[JPEG_SIDE][JPEG_SIDE] = {{0}};
-    for (size_t row = 0U; row < JPEG_SIDE; ++row) {
-        for (size_t k = 0U; k < JPEG_SIDE; ++k) {
-            const size_t index = row * JPEG_SIDE + k;
-            if (block[index] != 0) {
-                const double value = (double)block[index] * quantization[index];
-                for (size_t x = 0U; x < width; ++x) {
-                    horizontal[row][x] += value * jpeg_idct_basis[x][k];
-                }
+    for (size_t y = 0U; y < height; ++y) {
+        double sums[JPEG_SIDE];
+        for (size_t x = 0U; x < JPEG_SIDE; ++x) {
+            sums[x] = 128.0;
+        }
+        for (size_t i = 0U; i < used_count; ++i) {
+            const double *row = horizontal[used[i]];
+            const double scale = jpeg_idct_basis[used[i]][y];
+            for (size_t x = 0U; x < JPEG_SIDE; ++x) {
+                sums[x] += row[x] * scale;
             }
         }
-    }
-    for (size_t y = 0U; y < height; ++y) {
-        for (size_t x = 0U; x < width; ++x) {
-            double value = 128.0;
-            for (size_t k = 0U; k < JPEG_SIDE; ++k) {
-                value += horizontal[k][x] * jpeg_idct_basis[y][k];
-            }
-            samples[y * stride + x] = jpeg_sample_byte(value);
+        uint8_t bytes[JPEG_SIDE];
+        for (size_t x = 0U; x < JPEG_SIDE; ++x) {
+            const double low = sums[x] > 0.0 ? sums[x] : 0.0;
+            bytes[x] = (uint8_t)(int)((low < 255.0 ? low : 255.0) + .5);
+        }
+        if (width == JPEG_SIDE) {
+            memcpy(samples + y * stride, bytes, JPEG_SIDE);
+        } else {
+            memcpy(samples + y * stride, bytes, width);
         }
     }
 }
@@ -908,6 +932,125 @@ static void jpeg_color_pixel(const jpeg_decoder *decoder, const unsigned order[J
     pixel[3] = 255U;
 }
 
+enum { JPEG_RUN = 256 };
+
+static bool jpeg_halved(double sampling)
+{
+    return sampling == .5;
+}
+
+/* The two source positions that a halved axis blends for one output position, and the second one's weight in quarters. */
+static unsigned jpeg_blend(size_t position, size_t limit, bool cosited, size_t sources[2])
+{
+    const size_t second = (position + 1U) / 2U;
+    if (cosited) {
+        sources[0] = position / 2U;
+        sources[1] = second < limit ? second : limit - 1U;
+        return position % 2U == 0U ? 0U : 2U;
+    }
+    sources[0] = position == 0U ? 0U : (position - 1U) / 2U;
+    sources[1] = second < limit ? second : limit - 1U;
+    return position % 2U == 0U ? 3U : 1U;
+}
+
+/* Bilinear samples in sixteenths, which holds them exactly. Both sampling factors are 1 or 1/2. */
+static void jpeg_upsample(const jpeg_component *component, bool cosited, size_t x, size_t y, size_t count, uint16_t *out)
+{
+    size_t rows[2] = {y, y};
+    const unsigned below = jpeg_halved(component->y_sampling) ? jpeg_blend(y, component->height, cosited, rows) : 0U;
+    const uint8_t *upper = component->samples + rows[0] * component->width;
+    const uint8_t *lower = component->samples + rows[1] * component->width;
+    if (!jpeg_halved(component->x_sampling)) {
+        for (size_t i = 0U; i < count; ++i) {
+            out[i] = (uint16_t)(4U * ((4U - below) * upper[x + i] + below * lower[x + i]));
+        }
+        return;
+    }
+    /* Columns from one before to one after those the run covers, repeated at the edges. */
+    uint16_t columns[JPEG_RUN / 2 + 2];
+    const size_t first = x / 2U, pairs = (count + 1U) / 2U;
+    for (size_t i = 0U; i < pairs + 2U; ++i) {
+        size_t column = first + i == 0U ? 0U : first + i - 1U;
+        column = column < component->width ? column : component->width - 1U;
+        columns[i] = (uint16_t)((4U - below) * upper[column] + below * lower[column]);
+    }
+    uint16_t blended[JPEG_RUN];
+    for (size_t i = 0U; i < pairs; ++i) {
+        blended[2U * i] = (uint16_t)(cosited ? 4U * columns[i + 1U] : columns[i] + 3U * columns[i + 1U]);
+        blended[2U * i + 1U] = (uint16_t)(cosited ? 2U * (columns[i + 1U] + columns[i + 2U]) :
+            3U * columns[i + 1U] + columns[i + 2U]);
+    }
+    memcpy(out, blended, count * sizeof(*out));
+}
+
+static uint8_t jpeg_clamp(int value)
+{
+    return (uint8_t)(value < 0 ? 0 : value > 255 ? 255 : value);
+}
+
+/* Exact integer form of the conversion in jpeg_color_pixel, for chroma in sixteenths. */
+static void jpeg_convert_run(const uint8_t *restrict luma, const uint16_t *restrict blue, const uint16_t *restrict red,
+    size_t count, uint8_t *restrict pixels)
+{
+    enum { SHIFT = 22, ROUND = 2098000, UNIT = 2000000, BIAS = 136 };
+    int32_t green[JPEG_RUN];
+    uint32_t ties = 0U;
+    for (size_t i = 0U; i < count; ++i) {
+        const int32_t cb = blue[i] - 2048, cr = red[i] - 2048;
+        /* .344136 cb + .714136 cr in units of 1 / UNIT, subtracted from one half. */
+        const uint32_t scaled = (uint32_t)(BIAS * UNIT + UNIT / 2 - 43017 * cb - 89267 * cr);
+        const uint32_t whole = scaled / UNIT;
+        ties |= whole * UNIT == scaled;
+        green[i] = (int32_t)whole - BIAS;
+    }
+    for (size_t i = 0U; i < count; ++i) {
+        const int32_t cb = blue[i] - 2048, cr = red[i] - 2048;
+        /* 1.402 / 16 and 1.772 / 16, rounded so that every chroma value gives the exact result. */
+        pixels[4U * i] = jpeg_clamp(luma[i] + ((367525 * cr + ROUND) >> SHIFT));
+        pixels[4U * i + 1U] = jpeg_clamp(luma[i] + green[i]);
+        pixels[4U * i + 2U] = jpeg_clamp(luma[i] + ((464519 * cb + ROUND) >> SHIFT));
+        pixels[4U * i + 3U] = 255U;
+    }
+    /* Where green falls exactly between two values, the double arithmetic decides. */
+    for (size_t i = 0U; i < count && ties != 0U; ++i) {
+        const double cb = blue[i] / 16.0 - 128.0, cr = red[i] / 16.0 - 128.0;
+        pixels[4U * i + 1U] = jpeg_sample_byte(luma[i] - .344136 * cb - .714136 * cr);
+    }
+}
+
+static bool jpeg_simple_sampling(const jpeg_component *component)
+{
+    return (component->x_sampling == 1.0 || jpeg_halved(component->x_sampling)) &&
+        (component->y_sampling == 1.0 || jpeg_halved(component->y_sampling));
+}
+
+/* Converts up to JPEG_RUN pixels of the common layouts, or returns false. */
+static bool jpeg_color_run(const jpeg_decoder *decoder, const unsigned order[JPEG_CHANNELS],
+    size_t x, size_t y, size_t count, uint8_t *pixels)
+{
+    const jpeg_component *first = &decoder->components[order[0]];
+    if (first->x_sampling != 1.0 || first->y_sampling != 1.0) {
+        return false;
+    }
+    const uint8_t *luma = first->samples + y * first->width + x;
+    if (decoder->info.color == SULFUR_IMAGE_JPEG_GRAYSCALE) {
+        for (size_t i = 0U; i < count; ++i) {
+            memset(pixels + 4U * i, luma[i], 3U);
+            pixels[4U * i + 3U] = 255U;
+        }
+        return true;
+    }
+    const jpeg_component *blue = &decoder->components[order[1]], *red = &decoder->components[order[2]];
+    if (decoder->info.color != SULFUR_IMAGE_JPEG_YCBCR || !jpeg_simple_sampling(blue) || !jpeg_simple_sampling(red)) {
+        return false;
+    }
+    uint16_t chroma[2][JPEG_RUN];
+    jpeg_upsample(blue, decoder->cosited, x, y, count, chroma[0]);
+    jpeg_upsample(red, decoder->cosited, x, y, count, chroma[1]);
+    jpeg_convert_run(luma, chroma[0], chroma[1], count, pixels);
+    return true;
+}
+
 static sulfur_status jpeg_reconstruct(jpeg_decoder *decoder, const unsigned order[JPEG_CHANNELS],
     sulfur_image **image)
 {
@@ -950,9 +1093,20 @@ static sulfur_status jpeg_reconstruct(jpeg_decoder *decoder, const unsigned orde
                 *image = NULL;
                 return interrupted;
             }
-            for (size_t x = 0U; x < width; ++x) {
-                uint8_t *pixel = (*image)->pixels + 4U * jpeg_pixel_offset(&decoder->info, x, y);
-                jpeg_color_pixel(decoder, order, x, y, pixel);
+            for (size_t x = 0U; x < width; x += JPEG_RUN) {
+                const size_t count = width - x < JPEG_RUN ? width - x : JPEG_RUN;
+                uint8_t *pixels = (*image)->pixels;
+                uint8_t turned[4U * JPEG_RUN];
+                const bool upright = decoder->info.orientation == 1U;
+                uint8_t *run = upright ? pixels + 4U * (y * width + x) : turned;
+                if (!jpeg_color_run(decoder, order, x, y, count, run)) {
+                    for (size_t i = 0U; i < count; ++i) {
+                        jpeg_color_pixel(decoder, order, x + i, y, run + 4U * i);
+                    }
+                }
+                for (size_t i = 0U; i < count && !upright; ++i) {
+                    memcpy(pixels + 4U * jpeg_pixel_offset(&decoder->info, x + i, y), turned + 4U * i, 4U);
+                }
             }
         }
     }

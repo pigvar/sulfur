@@ -102,6 +102,41 @@ static void test_reference_and_progressive(void **state)
     }
 }
 
+/* Recorded before the decoder was optimized. Every pixel must stay exactly the same. */
+static void test_exact_pixels(void **state)
+{
+    (void)state;
+    const struct { const char *name; uint64_t hash; } fixtures[] = {
+        {"411.jpg", UINT64_C(0x23d8a98b47d8828a)},
+        {"420.jpg", UINT64_C(0x82222c5e1718f4f2)},
+        {"422.jpg", UINT64_C(0xd47375ec0b93f18d)},
+        {"440.jpg", UINT64_C(0xe6c38b48e197e8ff)},
+        {"444.jpg", UINT64_C(0xd3c346a0dab3e609)},
+        {"cmyk.jpg", UINT64_C(0xbb84ebd9a4184d96)},
+        {"green_tie.jpg", UINT64_C(0x80fad772fde06f21)},
+        {"large.jpg", UINT64_C(0x28cfa208fbef1370)},
+        {"progressive.jpg", UINT64_C(0x82222c5e1718f4f2)},
+        {"rgb_scans.jpg", UINT64_C(0xef30004d84c48e2f)},
+        {"ycck.jpg", UINT64_C(0xd2d7785774a152b9)},
+    };
+    for (size_t i = 0U; i < sizeof(fixtures) / sizeof(fixtures[0]); ++i) {
+        sulfur_image *image = decode_fixture(fixtures[i].name);
+        sulfur_image_information info;
+        const uint8_t *pixels;
+        assert_int_equal(sulfur_image_get_information(image, &info), SULFUR_STATUS_SUCCESS);
+        assert_int_equal(sulfur_image_get_pixels(image, &pixels), SULFUR_STATUS_SUCCESS);
+        uint64_t hash = UINT64_C(0xcbf29ce484222325);
+        for (size_t j = 0U; j < info.byte_count; ++j) {
+            hash = (hash ^ pixels[j]) * UINT64_C(0x100000001b3);
+        }
+        if (hash != fixtures[i].hash) {
+            print_error("%s decoded to different pixels\n", fixtures[i].name);
+            fail();
+        }
+        sulfur_image_destroy(image);
+    }
+}
+
 static void test_sampling_and_color(void **state)
 {
     (void)state;
@@ -351,6 +386,7 @@ int main(void)
 {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_reference_and_progressive),
+        cmocka_unit_test(test_exact_pixels),
         cmocka_unit_test(test_sampling_and_color),
         cmocka_unit_test(test_large_grayscale),
         cmocka_unit_test(test_orientation),

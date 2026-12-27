@@ -109,6 +109,21 @@ cc_library(
     linkopts = select({"@platforms//os:windows": [], "//conditions:default": ["-pthread"]}),
     visibility = ["//visibility:public"],
 )
+
+cc_library(
+    name = "webp_encode",
+    srcs = glob([
+        "sharpyuv/*.c", "sharpyuv/*.h", "src/enc/*.c", "src/dsp/cost*.c", "src/dsp/enc*.c", "src/dsp/lossless_enc*.c", "src/dsp/ssim*.c",
+    ]) + ["src/utils/bit_writer_utils.c", "src/utils/huffman_encode_utils.c", "src/utils/quant_levels_utils.c"],
+    textual_hdrs = ["src/dsp/cpu.c"],
+    includes = [".", "src"],
+    copts = ["-Wno-error"] + select({
+        "@platforms//os:windows": ["/clang:-std=c17"],
+        "//conditions:default": ["-std=c17"],
+    }),
+    deps = [":webp"],
+    visibility = ["//visibility:public"],
+)
 """,
 )
 
