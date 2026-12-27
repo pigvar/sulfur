@@ -335,6 +335,32 @@ bool sandbox_budget_charge(sandbox_budget *budget, sulfur_sandbox_failure failur
     return accepted;
 }
 
+static bool leaves_half(sandbox_bucket *bucket, uint64_t now, uint64_t amount)
+{
+    (void)sandbox_bucket_charge(bucket, now, 0);
+    return amount <= bucket->available && bucket->available - amount >= bucket->rate.burst / 2;
+}
+
+bool sandbox_budget_charge_optional(sandbox_budget *budget, uint64_t amount)
+{
+    if (!budget->reserved) {
+        return true;
+    }
+    pthread_mutex_lock(&budget->mutex);
+    const uint64_t now = sandbox_monotonic_ns();
+    sample(budget, now);
+    pthread_mutex_lock(&application_mutex);
+    const bool accepted = !budget->finished && leaves_half(&budget->output, now, amount) &&
+        leaves_half(&application_output, now, amount);
+    if (accepted) {
+        budget->output.available -= amount;
+        application_output.available -= amount;
+    }
+    pthread_mutex_unlock(&application_mutex);
+    pthread_mutex_unlock(&budget->mutex);
+    return accepted;
+}
+
 sulfur_sandbox_diagnostic sandbox_budget_status(sandbox_budget *budget, uint64_t *cpu)
 {
     if (!budget->reserved) {

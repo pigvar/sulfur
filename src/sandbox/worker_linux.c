@@ -333,7 +333,7 @@ sulfur_status sandbox_worker_call_payload(sulfur_sandbox_worker *worker, const v
     if (payload == NULL) {
         payload = malloc(packet.size != 0 ? packet.size : 1);
         if (payload == NULL) {
-            return SULFUR_STATUS_ALLOCATION_FAILED;
+            return packet.status != SULFUR_STATUS_SUCCESS ? packet.status : SULFUR_STATUS_ALLOCATION_FAILED;
         }
         if (packet.size != 0) {
             memcpy(payload, packet.data, packet.size);
@@ -356,7 +356,9 @@ sulfur_status sulfur_sandbox_worker_call(sulfur_sandbox_worker *worker, const vo
     size_t size;
     sulfur_status status = sandbox_worker_call_payload(worker, request, request_size, &payload, &size);
     if (payload != NULL && size > reply_capacity) {
-        status = SULFUR_STATUS_INVALID_RANGE;
+        if (status == SULFUR_STATUS_SUCCESS) {
+            status = SULFUR_STATUS_INVALID_RANGE;
+        }
     } else if (payload != NULL) {
         if (size != 0) {
             memcpy(reply, payload, size);

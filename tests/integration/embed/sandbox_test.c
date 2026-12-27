@@ -896,6 +896,190 @@ static void compile_artifact(bool python, sulfur_embed_value *artifact)
     JS_FreeRuntime(runtime);
 }
 
+typedef struct failing_host {
+    sulfur_status status;
+    size_t size;
+    char message[sizeof(((sulfur_embed_diagnostic *)0)->message)];
+} failing_host;
+
+static sulfur_status fail_value(sulfur_embed_context *context, void *object, const sulfur_embed_value *args,
+    size_t count, sulfur_embed_value *result, sulfur_embed_diagnostic *diagnostic, void *user)
+{
+    (void)context;
+    (void)object;
+    (void)args;
+    (void)count;
+    (void)result;
+    const failing_host *host = user;
+    memcpy(diagnostic->message, host->message, host->size);
+    return host->status;
+}
+
+/* A broker whose failures carry a reply that is not a message. */
+static sulfur_status malformed_broker(const void *request, size_t size, void *reply, size_t capacity,
+    size_t *written, void *user)
+{
+    (void)request;
+    (void)size;
+    switch (*(const int *)user) {
+    case 0:
+        memset(reply, 0xff, 64);
+        *written = 64;
+        break;
+    case 1:
+        assert_int_equal(sulfur_embed_sandbox_encode(&(sulfur_embed_value){.kind = SULFUR_EMBED_I64, .as.i64 = 7},
+            reply, capacity, written), SULFUR_STATUS_SUCCESS);
+        break;
+    case 2:
+        assert_int_equal(sulfur_embed_sandbox_encode(&(sulfur_embed_value){.kind = SULFUR_EMBED_STRING,
+            .as.string = {"cut\0off", 7}}, reply, capacity, written), SULFUR_STATUS_SUCCESS);
+        break;
+    default: {
+        char text[sizeof(((sulfur_embed_diagnostic *)0)->message)];
+        memset(text, 'x', sizeof(text));
+        assert_int_equal(sulfur_embed_sandbox_encode(&(sulfur_embed_value){.kind = SULFUR_EMBED_STRING,
+            .as.string = {text, sizeof(text)}}, reply, capacity, written), SULFUR_STATUS_SUCCESS);
+        break;
+    }
+    }
+    return SULFUR_STATUS_INVALID_ARGUMENT;
+}
+
+static size_t read_program(const char *path, unsigned char *data, size_t capacity)
+{
+    FILE *file = fopen(path, "rb");
+    assert_non_null(file);
+    const size_t size = fread(data, 1, capacity, file);
+    assert_true(size > 0 && size < capacity);
+    assert_int_equal(fclose(file), 0);
+    return size;
+}
+
+static void expect_call_error(sulfur_sandbox *sandbox, const char *function, const char *expected)
+{
+    const sulfur_embed_value argument = {.kind = SULFUR_EMBED_I64, .as.i64 = 1};
+    const sulfur_embed_request call = {.operation = SULFUR_EMBED_CALL, .as.call = {function, NULL, &argument, 1}};
+    sulfur_embed_diagnostic diagnostic;
+    assert_int_not_equal(script_request(sandbox, &call, NULL, &diagnostic), SULFUR_STATUS_SUCCESS);
+    if (strstr(diagnostic.message, expected) == NULL) {
+        print_error("Expected \"%s\" in \"%s\"\n", expected, diagnostic.message);
+    }
+    assert_non_null(strstr(diagnostic.message, expected));
+}
+
+static void test_host_failure_messages(void **unused)
+{
+    (void)unused;
+    const char *paths[] = {javascript_path, python_path, webassembly_path, java_path};
+    const char *functions[] = {"invoke", "invoke", "through_host", "throughHost"};
+    const char *programs[] = {
+        "function invoke(value) { return test.double(value); }\n"
+        "function repeat(count) { let text; for (let i = 0; i < count; ++i) {\n"
+        "  try { test.double(i); } catch (error) { text = error.message; } }\n"
+        "  return text; }\n",
+        "def invoke(value):\n    return test.double(value)\n",
+    };
+    const char *artifacts[] = {workload_path, java_class_path};
+    for (size_t i = 0; i < sizeof(paths) / sizeof(*paths); ++i) {
+        if (i == 3 && sulfur_sandbox_discover().landlock_abi < 8) {
+            print_message("Java workers need Landlock ABI 8; host failure messages not checked for Java\n");
+            continue;
+        }
+        sulfur_execution_policy policy;
+        assert_int_equal(sulfur_execution_policy_default_with_lifetime(SULFUR_EXECUTION_GAME_MOD,
+            SULFUR_EXECUTION_PERSISTENT, &policy), SULFUR_STATUS_SUCCESS);
+        const sulfur_execution_grant grants[] = {
+            {.access = SULFUR_EXECUTION_BINDING, .name = "test.double"},
+            {.access = SULFUR_EXECUTION_MODULE, .name = "test"},
+        };
+        policy.grants = grants;
+        policy.grant_count = sizeof(grants) / sizeof(*grants);
+        if (i == 1) {
+            policy.limits.memory_bytes = (size_t)1 << 30;
+        }
+        if (i == 3) {
+            policy.limits.memory_bytes = (size_t)1536 << 20;
+            policy.session.startup_wall_ns = 4000000000U;
+            policy.session.startup_cpu_ns = 2000000000U;
+            policy.session.cpu_ns.burst = 2000000000U;
+        }
+        sulfur_embed_sandbox_broker *broker = NULL;
+        assert_int_equal(sulfur_embed_sandbox_broker_create(&policy, &broker), SULFUR_STATUS_SUCCESS);
+        failing_host host = {.status = SULFUR_STATUS_INVALID_ARGUMENT};
+        const sulfur_embed_binding binding = {.kind = SULFUR_EMBED_BIND_FUNCTION, .name = "double", .space = "test",
+            .as.function = {.call = fail_value, .user = &host}};
+        const sulfur_embed_value_kind types[] = {SULFUR_EMBED_I64};
+        assert_int_equal(sulfur_embed_sandbox_broker_add(broker, &binding, types, 1, SULFUR_EMBED_I64),
+            SULFUR_STATUS_SUCCESS);
+        sulfur_sandbox *sandbox = start_worker(paths[i], &policy);
+        assert_int_equal(sulfur_sandbox_set_broker(sandbox, sulfur_embed_sandbox_broker_handle, broker),
+            SULFUR_STATUS_SUCCESS);
+        sulfur_embed_diagnostic diagnostic;
+        if (i == 2) {
+            sulfur_status operation;
+            assert_int_equal(sulfur_embed_sandbox_export_wasm_import(sandbox, &binding, "(i)i"), SULFUR_STATUS_SUCCESS);
+            assert_int_equal(await(sandbox, SULFUR_SANDBOX_PENDING), SULFUR_SANDBOX_REPLY);
+            assert_int_equal(sulfur_embed_sandbox_take_execution(sandbox, &operation, NULL, &diagnostic),
+                SULFUR_STATUS_SUCCESS);
+            assert_int_equal(operation, SULFUR_STATUS_SUCCESS);
+        } else {
+            assert_int_equal(script_request(sandbox, &(sulfur_embed_request){
+                .operation = SULFUR_EMBED_REGISTER_BINDINGS, .as.bind = {&binding, 1}}, NULL, &diagnostic),
+                SULFUR_STATUS_SUCCESS);
+        }
+        unsigned char program[8192];
+        sulfur_embed_request load = {.operation = SULFUR_EMBED_EVALUATE};
+        if (i < 2) {
+            load.as.evaluate.source = programs[i];
+            load.as.evaluate.size = strlen(programs[i]);
+        } else {
+            load = (sulfur_embed_request){.operation = SULFUR_EMBED_LOAD_ARTIFACT,
+                .as.artifact = {program, read_program(artifacts[i - 2], program, sizeof(program))}};
+        }
+        assert_int_equal(script_request(sandbox, &load, NULL, &diagnostic), SULFUR_STATUS_SUCCESS);
+
+        const char unknown[] = "entity_name: unknown domain 999";
+        host.size = sizeof(unknown);
+        memcpy(host.message, unknown, sizeof(unknown));
+        expect_call_error(sandbox, functions[i], unknown);
+        /* The status does not change how the message travels, including the one that announces a larger result. */
+        host.status = SULFUR_STATUS_INVALID_RANGE;
+        expect_call_error(sandbox, functions[i], unknown);
+        host.status = SULFUR_STATUS_INVALID_ARGUMENT;
+        const char invalid[] = "caf\xc3\xa9 \xff end \xe2\x82";
+        host.size = sizeof(invalid);
+        memcpy(host.message, invalid, sizeof(invalid));
+        expect_call_error(sandbox, functions[i], "caf\xc3\xa9 ? end ??");
+        host.size = 0;
+        expect_call_error(sandbox, functions[i], "Broker call failed for test.double (Invalid argument)");
+        /* A host can fill the whole message without a terminator. */
+        host.size = sizeof(host.message);
+        memset(host.message, 'x', sizeof(host.message));
+        expect_call_error(sandbox, functions[i], "xxxxxxxxxxxxxxxx");
+
+        if (i == 0) {
+            /* Failures with long messages must not exhaust the output allowance of a script that handles them. */
+            const sulfur_embed_value count = {.kind = SULFUR_EMBED_I64, .as.i64 = 1000};
+            const sulfur_embed_request repeat = {.operation = SULFUR_EMBED_CALL,
+                .as.call = {"repeat", NULL, &count, 1}};
+            const uint64_t before = sulfur_sandbox_get_usage(sandbox).broker_response_bytes;
+            sulfur_embed_value text = {0};
+            assert_int_equal(script_request(sandbox, &repeat, &text, &diagnostic), SULFUR_STATUS_SUCCESS);
+            assert_int_equal(text.kind, SULFUR_EMBED_STRING);
+            assert_string_equal(text.as.string.data, "Broker call failed for test.double (Invalid argument)");
+            sulfur_embed_value_release(&text);
+            const uint64_t sent = sulfur_sandbox_get_usage(sandbox).broker_response_bytes - before;
+            assert_true(sent > 0 && sent <= policy.session.output_bytes_per_request / 2);
+        }
+        for (int shape = 0; shape < 4; ++shape) {
+            assert_int_equal(sulfur_sandbox_set_broker(sandbox, malformed_broker, &shape), SULFUR_STATUS_SUCCESS);
+            expect_call_error(sandbox, functions[i], "Broker call failed for test.double (Invalid argument)");
+        }
+        sulfur_sandbox_destroy(sandbox);
+        sulfur_embed_sandbox_broker_destroy(broker);
+    }
+}
+
 static void test_portable_worker_values(void **unused)
 {
     (void)unused;
@@ -1618,6 +1802,30 @@ static void test_value_budgets(void **unused)
     free(numbers);
 }
 
+static void test_java_host_failure(void **unused)
+{
+    (void)unused;
+    sulfur_embed_context *context = NULL;
+    assert_int_equal(sulfur_embed_load(java_class_path, NULL, &context, NULL), SULFUR_STATUS_SUCCESS);
+    failing_host host = {.status = SULFUR_STATUS_INVALID_ARGUMENT};
+    const char message[] = "entity_name: unknown domain 999 caf\xc3\xa9 \xf0\x9f\x8c\x8b";
+    host.size = sizeof(message);
+    memcpy(host.message, message, sizeof(message));
+    const sulfur_embed_binding binding = {.kind = SULFUR_EMBED_BIND_FUNCTION, .name = "double", .space = "test",
+        .as.function = {.call = fail_value, .user = &host}};
+    assert_int_equal(sulfur_embed_register_bindings(context, &binding, 1), SULFUR_STATUS_SUCCESS);
+    const sulfur_embed_value argument = {.kind = SULFUR_EMBED_I64, .as.i64 = 1};
+    const sulfur_embed_request call = {.operation = SULFUR_EMBED_CALL, .as.call = {"throughHost", NULL, &argument, 1}};
+    assert_int_equal(sulfur_embed_execute(context, &call, NULL), SULFUR_STATUS_INVALID_PROGRAM);
+    assert_string_equal(sulfur_embed_last_diagnostic(context)->message,
+        "java.lang.SecurityException: entity_name: unknown domain 999 caf\xc3\xa9 \xf0\x9f\x8c\x8b");
+    host.size = 0;
+    assert_int_equal(sulfur_embed_execute(context, &call, NULL), SULFUR_STATUS_INVALID_PROGRAM);
+    assert_string_equal(sulfur_embed_last_diagnostic(context)->message,
+        "java.lang.SecurityException: Sulfur binding denied or invalid");
+    assert_int_equal(sulfur_embed_context_destroy(context), SULFUR_STATUS_SUCCESS);
+}
+
 static void test_java(void **unused)
 {
     (void)unused;
@@ -1756,10 +1964,12 @@ int main(void)
         cmocka_unit_test(test_worker_failures), cmocka_unit_test(test_cancel_timeout_and_policy),
         cmocka_unit_test(test_bucket), cmocka_unit_test(test_persistent_requests),
         cmocka_unit_test(test_persistent_rate_and_output), cmocka_unit_test(test_persistent_timeouts),
-        cmocka_unit_test(test_typed_broker), cmocka_unit_test(test_script_workers), cmocka_unit_test(test_portable_worker_values),
+        cmocka_unit_test(test_typed_broker), cmocka_unit_test(test_script_workers),
+        cmocka_unit_test(test_host_failure_messages), cmocka_unit_test(test_portable_worker_values),
         cmocka_unit_test(test_webassembly), cmocka_unit_test(test_webassembly_default_instruction_limit),
         cmocka_unit_test(test_typed_wasm_contexts), cmocka_unit_test(test_typed_dynamic_contexts),
-        cmocka_unit_test(test_java_contexts), cmocka_unit_test(test_java),
+        cmocka_unit_test(test_java_contexts), cmocka_unit_test(test_java_host_failure),
+        cmocka_unit_test(test_java),
         cmocka_unit_test(test_structured_interoperability), cmocka_unit_test(test_value_budgets),
         cmocka_unit_test(test_large_sandbox_values),
         /* Drains the output allowance shared by every worker in the process, so it runs last. */

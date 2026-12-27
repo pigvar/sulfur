@@ -440,6 +440,22 @@ static bool charge_output(sulfur_sandbox *sandbox, uint64_t amount, bool broker_
     return false;
 }
 
+/* Charges the message of a failed broker call. Messages may use at most half of an allowance, so that a script which
+ * handles many failures is not stopped by their text; beyond that the script receives the status alone. */
+static bool charge_message(sulfur_sandbox *sandbox, uint64_t amount)
+{
+    const sulfur_execution_policy *policy = sandbox->policy;
+    const uint64_t total = sandbox_saturating_add(sandbox->usage.reply_bytes, sandbox->usage.broker_response_bytes);
+    if (sandbox_saturating_add(sandbox->request_output_bytes, amount) > policy->session.output_bytes_per_request / 2 ||
+        (policy->limits.output_bytes != 0 && sandbox_saturating_add(total, amount) > policy->limits.output_bytes / 2) ||
+        !sandbox_budget_charge_optional(&sandbox->budget, amount)) {
+        return false;
+    }
+    sandbox->request_output_bytes += amount;
+    sandbox->usage.broker_response_bytes = sandbox_saturating_add(sandbox->usage.broker_response_bytes, amount);
+    return true;
+}
+
 static void broker_call(sulfur_sandbox *sandbox)
 {
     const sulfur_execution_policy *policy = sandbox->policy;
@@ -499,7 +515,12 @@ static void broker_call(sulfur_sandbox *sandbox)
     if (large != NULL && !external && reply.size != 0) {
         memcpy(reply.data, large, reply.size);
     }
-    if ((persistent && !charge_output(sandbox, reply.size, true)) ||
+    const bool message = persistent && reply.status != SULFUR_STATUS_SUCCESS && reply.size != 0 &&
+        reply.size <= sizeof(reply.data);
+    if (message && !charge_message(sandbox, reply.size)) {
+        reply.size = 0;
+    }
+    if ((persistent && !message && !charge_output(sandbox, reply.size, true)) ||
         (reply.size > sizeof(reply.data) && !external)) {
         free(large);
         if (sandbox->state != SULFUR_SANDBOX_STOPPED) {
