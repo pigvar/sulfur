@@ -94,13 +94,20 @@ void compute_twiddle(uint k, uint m, uint inverse, out double w_re, out double w
     w_im = inverse != 0u ? sin_val : -sin_val;
 }
 #else
+/* Vulkan allows sin and cos an absolute error of 2^-11, which is too coarse for a transform. */
 void compute_twiddle(uint k, uint m, uint inverse, out float w_re, out float w_im)
 {
     const float pi = 3.14159265358979323846;
-    const float sign = inverse != 0u ? 1.0 : -1.0;
-    const float angle = sign * pi * (float(k) / float(m));
-    w_re = cos(angle);
-    w_im = sin(angle);
+    const float frac = float(k) / float(m);
+    const float r = pi * (frac <= 0.25 ? frac : frac <= 0.75 ? abs(frac - 0.5) : 1.0 - frac);
+    const float r2 = r * r;
+    const float c = (((2.48015873e-5 * r2 - 1.38888889e-3) * r2 + 4.16666667e-2) * r2 - 0.5) * r2 + 1.0;
+    const float s = r * ((((2.75573192e-6 * r2 - 1.98412698e-4) * r2 + 8.33333333e-3) * r2 - 1.66666667e-1) * r2 + 1.0);
+    const bool swapped = frac > 0.25 && frac <= 0.75;
+    const float magnitude = swapped ? s : c;
+    const float sine = swapped ? c : s;
+    w_re = frac > 0.5 ? -magnitude : magnitude;
+    w_im = inverse != 0u ? sine : -sine;
 }
 #endif
 

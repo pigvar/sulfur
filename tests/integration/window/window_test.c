@@ -272,6 +272,29 @@ static sulfur_status present_paced_frames(sulfur_event_loop *loop, sulfur_window
     return status;
 }
 
+/* Windows leaves pacing to the driver, and software drivers present without waiting for the display. */
+static sulfur_status presentation_is_paced(bool *paced)
+{
+    *paced = true;
+#ifdef _WIN32
+    sulfur_device_context *devices = NULL;
+    size_t count = 0U;
+    sulfur_status status = sulfur_device_init(&devices);
+    if (status == SULFUR_STATUS_SUCCESS) status = sulfur_device_count(devices, &count);
+    bool hardware = false;
+    for (size_t index = 0U; status == SULFUR_STATUS_SUCCESS && index < count; ++index) {
+        sulfur_device_information device;
+        status = sulfur_device_get(devices, index, &device);
+        hardware = hardware || (status == SULFUR_STATUS_SUCCESS && device.type != SULFUR_DEVICE_TYPE_CPU);
+    }
+    sulfur_device_destroy(devices);
+    *paced = hardware;
+    return status;
+#else
+    return SULFUR_STATUS_SUCCESS;
+#endif
+}
+
 static sulfur_status test_fullscreen_presentation_pacing(sulfur_window_context *context,
     sulfur_event_loop *loop, sulfur_window *window)
 {
@@ -293,7 +316,11 @@ static sulfur_status test_fullscreen_presentation_pacing(sulfur_window_context *
     };
     const uint32_t frames = 30U;
     sulfur_graphics_target *content = NULL;
-    sulfur_status status = SULFUR_STATUS_SUCCESS;
+    bool paced = false;
+    sulfur_status status = presentation_is_paced(&paced);
+    if (status == SULFUR_STATUS_SUCCESS && !paced) {
+        puts("SKIP: VSync frame times require a hardware Vulkan driver on Windows");
+    }
     for (size_t i = 0U; status == SULFUR_STATUS_SUCCESS && i < sizeof phases / sizeof phases[0]; ++i) {
         sulfur_window_information info;
         status = sulfur_window_get_information(window, &info);
@@ -320,7 +347,7 @@ static sulfur_status test_fullscreen_presentation_pacing(sulfur_window_context *
             fprintf(stderr, "%s presentation is inconsistent\n", phases[i].name);
             return SULFUR_STATUS_INITIALIZATION_FAILED;
         }
-        const uint64_t minimum = refresh_millihz == 0U ? 0U
+        const uint64_t minimum = refresh_millihz == 0U || !paced ? 0U
             : (uint64_t)(frames - 2U) * 750000000000U / refresh_millihz;
         if (elapsed < minimum) {
             fprintf(stderr, "%s presented %u VSync frames in %.1f ms, expected at least %.1f ms\n",
