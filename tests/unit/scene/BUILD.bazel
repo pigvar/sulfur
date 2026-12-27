@@ -4,10 +4,11 @@ cc_test(
     name = "scene_test",
     srcs = ["scene_test.c"],
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
-    deps = ["//:sulfur_scene", "@cmocka//:cmocka"],
+    deps = ["//:sulfur_scene", "//tests/support:posix", "@cmocka//:cmocka"],
     linkstatic = True,
     linkopts = select({
         "@platforms//os:linux": ["-Wl,--wrap=calloc", "-Wl,--wrap=realloc"],
+        "@platforms//os:windows": ["/wrap:__imp_calloc", "/wrap:__imp_realloc"],
         "//conditions:default": [],
     }),
 )
@@ -16,10 +17,11 @@ cc_test(
     name = "audio_test",
     srcs = ["audio_test.c"],
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
-    deps = ["//:sulfur_scene_audio", "@cmocka//:cmocka"],
+    deps = ["//:sulfur_scene_audio", "//tests/support:posix", "@cmocka//:cmocka"],
     linkstatic = True,
     linkopts = select({
         "@platforms//os:linux": ["-Wl,--wrap=calloc"],
+        "@platforms//os:windows": ["/wrap:__imp_calloc"],
         "//conditions:default": [],
     }),
 )

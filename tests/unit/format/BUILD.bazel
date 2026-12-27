@@ -33,6 +33,7 @@ cc_test(
     linkstatic = True,
     linkopts = select({
         "@platforms//os:linux": ["-Wl,--wrap=malloc", "-Wl,--wrap=calloc"],
+        "@platforms//os:windows": ["/wrap:__imp_malloc", "/wrap:__imp_calloc"],
         "//conditions:default": [],
     }),
 )
@@ -66,10 +67,11 @@ cc_test(
     name = "mesh_test",
     srcs = ["mesh_test.c"],
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
-    deps = ["//:sulfur_mesh", "@cmocka//:cmocka"],
+    deps = ["//:sulfur_mesh", "//tests/support:posix", "@cmocka//:cmocka"],
     linkstatic = True,
     linkopts = select({
         "@platforms//os:linux": ["-Wl,--wrap=malloc", "-Wl,--wrap=calloc"],
+        "@platforms//os:windows": ["/wrap:__imp_malloc", "/wrap:__imp_calloc"],
         "//conditions:default": [],
     }),
 )
@@ -86,10 +88,11 @@ cc_test(
         "//conditions:default": [],
     }),
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
-    deps = ["//:sulfur_animation", "//:sulfur_audio", "//:sulfur_format_x3d_static_scene", "//:sulfur_math_native", "@cmocka//:cmocka"],
+    deps = ["//:sulfur_animation", "//:sulfur_audio", "//:sulfur_format_x3d_static_scene", "//:sulfur_math_native", "//tests/support:posix", "@cmocka//:cmocka"],
     linkstatic = True,
     linkopts = select({
         "@platforms//os:linux": ["-Wl,--wrap=malloc", "-Wl,--wrap=calloc", "-Wl,--wrap=realloc"],
+        "@platforms//os:windows": ["/wrap:__imp_malloc", "/wrap:__imp_calloc", "/wrap:__imp_realloc"],
         "//conditions:default": [],
     }),
 )

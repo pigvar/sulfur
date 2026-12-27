@@ -7,11 +7,6 @@ int main(void)
     sulfur_device_context *context = NULL;
     sulfur_status status = sulfur_device_init(&context);
 
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION ||
-        status == SULFUR_STATUS_NO_PHYSICAL_DEVICES) {
-        puts("SKIP: No suitable Vulkan implementation or physical device is available");
-        return 0;
-    }
 
     if (status != SULFUR_STATUS_SUCCESS) {
         fprintf(stderr, "FAIL: %s\n", sulfur_status_string(status));

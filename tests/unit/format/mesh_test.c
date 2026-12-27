@@ -4,6 +4,8 @@
 #include <setjmp.h>
 #include <stdarg.h>
 #include <cmocka.h>
+
+#include "tests/support/posix.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -432,10 +434,11 @@ static void test_processing_and_limits(void **state)
     sulfur_mesh_destroy(mesh);
 }
 
-#ifdef __linux__
 static bool inject_allocation_failure;
 static size_t remaining_allocations;
 
+WRAP_MALLOC
+WRAP_CALLOC
 void *__real_malloc(size_t size);
 void *__real_calloc(size_t count, size_t size);
 
@@ -478,7 +481,6 @@ static void test_allocation_failure_cleanup(void **state)
     }
     assert_true(failures > 10U && failures < 100U);
 }
-#endif
 
 static void test_append_rollback(void **state)
 {
@@ -688,9 +690,7 @@ int main(void)
         cmocka_unit_test(test_append_rollback),
         cmocka_unit_test(test_primitive_asset_view),
         cmocka_unit_test(test_indexed_position_rebasing),
-#ifdef __linux__
         cmocka_unit_test(test_allocation_failure_cleanup),
-#endif
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

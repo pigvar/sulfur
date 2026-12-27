@@ -6,10 +6,11 @@ cc_test(
     copts = ["-Wextra", "-Wpedantic", "-Werror"],
     linkopts = select({
         "@platforms//os:linux": ["-Wl,--wrap=malloc", "-Wl,--wrap=calloc", "-Wl,--wrap=realloc"],
+        "@platforms//os:windows": ["/wrap:__imp_malloc", "/wrap:__imp_calloc", "/wrap:__imp_realloc"],
         "//conditions:default": [],
     }),
     linkstatic = True,
-    deps = ["//:sulfur_cache", "@cmocka//:cmocka"],
+    deps = ["//:sulfur_cache", "//tests/support:posix", "@cmocka//:cmocka"],
 )
 
 cc_test(

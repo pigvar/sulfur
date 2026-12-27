@@ -3,6 +3,8 @@
 #include <setjmp.h>
 #include <cmocka.h>
 
+#include "tests/support/posix.h"
+
 #include <sulfur/embed/binding.h>
 
 #include <stdatomic.h>
@@ -11,9 +13,11 @@
 #include <string.h>
 #include <threads.h>
 
-#ifdef __linux__
 static size_t allocations_until_failure = SIZE_MAX;
 
+WRAP_MALLOC
+WRAP_CALLOC
+WRAP_REALLOC
 void *__real_malloc(size_t size);
 void *__real_calloc(size_t count, size_t size);
 void *__real_realloc(void *data, size_t size);
@@ -37,7 +41,6 @@ void *__wrap_realloc(void *data, size_t size)
 {
     return fail_allocation() ? NULL : __real_realloc(data, size);
 }
-#endif
 
 typedef struct fixture {
     size_t initialized;
@@ -820,7 +823,6 @@ static void test_value_retain_limits(void **unused)
 static void test_value_limits_allocation_failures(void **unused)
 {
     (void)unused;
-#ifdef __linux__
     sulfur_embed_value *chain = nested_arrays(SULFUR_EMBED_PORTABLE_MAX_DEPTH + 8U);
     chain[3] = (sulfur_embed_value){.kind = SULFUR_EMBED_MAP, .as.map = {NULL, 0U}};
     const sulfur_embed_pair entry = {"key", 3U, {.kind = SULFUR_EMBED_ARRAY, .as.array = {&chain[4], 1U}}};
@@ -864,7 +866,6 @@ static void test_value_limits_allocation_failures(void **unused)
     assert_true(attempts > 100U);
     free(bytes);
     free(chain);
-#endif
 }
 
 static bool allow_binding(const char *name, void *user)

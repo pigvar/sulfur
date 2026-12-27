@@ -486,9 +486,10 @@ static void test_raw_compressed_image(void **state)
     assert_null(image);
 }
 
-#ifdef __linux__
 static unsigned fail_allocation;
 
+WRAP_MALLOC
+WRAP_CALLOC
 void *__real_malloc(size_t size);
 void *__real_calloc(size_t count, size_t size);
 
@@ -516,7 +517,6 @@ static void test_raw_image_allocation(void **state)
         assert_null(image);
     }
 }
-#endif
 
 static void webp_write_size(uint8_t *destination, uint32_t size)
 {
@@ -1141,9 +1141,7 @@ int main(void)
         cmocka_unit_test(test_basis_ktx2), cmocka_unit_test(test_basis_astc_blocks),
         cmocka_unit_test(test_raw_compressed_image),
         cmocka_unit_test(test_packed_texture_retention),
-#ifdef __linux__
         cmocka_unit_test(test_raw_image_allocation),
-#endif
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

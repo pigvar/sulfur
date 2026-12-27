@@ -238,6 +238,8 @@ static void print_diagnostics(FILE *trace)
     }
 }
 
+#endif
+
 static bool window_decoration_cases(char *demo)
 {
     char *help[] = {demo, "--help", NULL};
@@ -247,6 +249,13 @@ static bool window_decoration_cases(char *demo)
         !run_case(demo, invalid_frames, 2, NULL)) {
         return false;
     }
+#ifdef _WIN32
+    char *unsupported[] = {demo, "--demo", "window", "--frames", "2", "--sulfur", NULL};
+    char *borderless[] = {demo, "--demo", "window", "--frames", "2", "--borderless", NULL};
+    char *automatic[] = {demo, "--demo", "window", "--frames", "2", NULL};
+    return run_case(demo, unsupported, 1, NULL) && run_case(demo, borderless, 0, NULL) &&
+        run_case(demo, automatic, 0, NULL);
+#else
     const char *const modes[] = {"--borderless", "--sulfur", "--native", NULL};
     for (size_t i = 0; i < sizeof(modes) / sizeof(*modes); ++i) {
         char *args[] = {demo, "--demo", "window", "--frames", "2", (char *)modes[i], NULL};
@@ -266,8 +275,10 @@ static bool window_decoration_cases(char *demo)
         }
     }
     return true;
+#endif
 }
 
+#ifndef _WIN32
 static bool native_environment(const char *display)
 {
     return display != NULL && *display != '\0' && unsetenv("WAYLAND_SOCKET") == 0 &&
@@ -490,34 +501,29 @@ static int visual_suite(int argc, char **argv, const char *runfiles)
     if (unsetenv("WAYLAND_SOCKET") != 0 || unsetenv("DISPLAY") != 0) {
         return 1;
     }
-    bool offscreen = true;
 #endif
+    bool offscreen = true;
     for (int i = 2; i < argc; ++i) {
         if (strcmp(argv[i], "--native") == 0) {
-#ifdef _WIN32
-            puts("Native frame checks skipped. They read a Wayland protocol trace.");
-            return 0;
-#else
+#ifndef _WIN32
             const char *compositor = getenv("SULFUR_TEST_WAYLAND_DISPLAY");
-            if (compositor == NULL || *compositor == '\0') {
-                puts("Native frame checks skipped. Set SULFUR_TEST_WAYLAND_DISPLAY to an isolated compositor socket.");
-                return 0;
+            if (compositor == NULL) {
+                compositor = getenv("WAYLAND_DISPLAY");
             }
             if (!native_environment(compositor)) {
+                fputs("Native frame checks need a Wayland display.\n", stderr);
                 return 1;
             }
+#endif
             offscreen = false;
             continue;
-#endif
         }
         char demo[PATH_MAX];
         if (!example_path(runfiles, argv[i], demo)) {
             return 1;
         }
         const bool showcase = strcmp(argv[i], "examples/graphics/showcase" EXECUTABLE) == 0;
-#ifndef _WIN32
         if (!offscreen && showcase && !window_decoration_cases(demo)) return 1;
-#endif
         static const char *const showcase_demos[] = {
             "graphics_demo", "mixed_coordinates", "planetary_frames", "custom_coordinates",
             "procedural_forest", "shared_buildings", "shared_animation",
@@ -547,11 +553,11 @@ static int visual_suite(int argc, char **argv, const char *runfiles)
             char *readback[] = {demo, "--headless", "--frames", "2",
                 sub_demos != NULL ? "--demo" : NULL,
                 sub_demos != NULL ? (char *)sub_demos[c] : NULL, NULL};
-#ifdef _WIN32
-            const bool offscreen = true, passed = run_case(demo, readback, 0, NULL);
-#else
             char *native[] = {demo, "--frames", "2", sub_demos != NULL ? "--demo" : NULL,
                 sub_demos != NULL ? (char *)sub_demos[c] : NULL, NULL};
+#ifdef _WIN32
+            const bool passed = run_case(demo, offscreen ? readback : native, 0, NULL);
+#else
             FILE *trace = offscreen ? NULL : tmpfile();
             bool passed = (offscreen || trace != NULL) &&
                 run_case(demo, offscreen ? readback : native, 0, trace) &&

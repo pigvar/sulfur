@@ -223,8 +223,8 @@ static bool frame_rect(DWORD style, UINT dpi, uint32_t width, uint32_t height, R
 static void update_size(sulfur_window *window)
 {
     win32_window *native = window->native;
-    RECT client;
-    if (native->minimized || !GetClientRect(native->hwnd, &client) ||
+    RECT client, outer;
+    if (native->minimized || !GetClientRect(native->hwnd, &client) || !GetWindowRect(native->hwnd, &outer) ||
         client.right <= 0 || client.bottom <= 0) {
         return;
     }
@@ -232,6 +232,8 @@ static void update_size(sulfur_window *window)
     bool maximized = !native->fullscreen && IsZoomed(native->hwnd);
     bool changed = info->width != (uint32_t)client.right || info->height != (uint32_t)client.bottom ||
         info->fullscreen != native->fullscreen || info->maximized != maximized;
+    window->confirmed.outer_width = (uint32_t)(outer.right - outer.left);
+    window->confirmed.outer_height = (uint32_t)(outer.bottom - outer.top);
     sulfur_window_configure(window, (uint32_t)client.right, (uint32_t)client.bottom,
                             native->fullscreen, maximized);
     if (native->configured && changed) {

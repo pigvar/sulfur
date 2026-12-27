@@ -12,9 +12,11 @@
 
 #include <cmocka.h>
 
-#ifdef __linux__
+#include "tests/support/posix.h"
+
 static unsigned calloc_failure_countdown;
 
+WRAP_CALLOC
 void *__real_calloc(size_t count, size_t size);
 void *__wrap_calloc(size_t count, size_t size)
 {
@@ -23,7 +25,6 @@ void *__wrap_calloc(size_t count, size_t size)
     }
     return __real_calloc(count, size);
 }
-#endif
 
 enum {
     SAMPLE_RATE = 48000,
@@ -349,7 +350,6 @@ static void test_binaural_contract(void **state)
     desc.hrtf = hrtf;
     assert_int_equal(sulfur_audio_renderer_create_binaural(&desc, SAMPLE_RATE, 0U, &renderer),
                      SULFUR_STATUS_INVALID_ARGUMENT);
-#ifdef __linux__
     for (unsigned failure = 1U; failure <= 14U; failure++) {
         calloc_failure_countdown = failure;
         sulfur_status status = sulfur_audio_renderer_create_binaural(&desc, SAMPLE_RATE, 1U, &renderer);
@@ -361,7 +361,6 @@ static void test_binaural_contract(void **state)
         assert_int_equal(status, SULFUR_STATUS_ALLOCATION_FAILED);
         assert_null(renderer);
     }
-#endif
     sulfur_audio_layout stereo;
     assert_int_equal(sulfur_audio_layout_get_standard(SULFUR_AUDIO_LAYOUT_STEREO, &stereo), SULFUR_STATUS_SUCCESS);
     assert_int_equal(sulfur_audio_renderer_create(&stereo, SAMPLE_RATE, 1U, &renderer), SULFUR_STATUS_SUCCESS);

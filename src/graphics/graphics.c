@@ -10235,7 +10235,7 @@ sulfur_status graphics_apply_soft_fade(sulfur_graphics_target *target, size_t fi
         const struct sulfur_graphics_draw *draw = &target->draws[i];
         if (!draw->use_material || draw->transmission || draw->shadow_depth || target->shadow_atlas) {
             status = SULFUR_STATUS_UNSUPPORTED;
-        } else if (!target->depth_copyable) {
+        } else if (target->depth_image != VK_NULL_HANDLE && !target->depth_copyable) {
             status = SULFUR_STATUS_UNSUPPORTED;
         }
     }
@@ -13460,7 +13460,7 @@ sulfur_status sulfur_graphics_target_set_post_process(sulfur_graphics_target *ta
         grading_lut->height < 2U || grading_lut->height > 256U)) {
         return SULFUR_STATUS_INVALID_RANGE;
     }
-    if (settings.ambient_occlusion.enabled) {
+    if (settings.ambient_occlusion.enabled && target->depth_image != VK_NULL_HANDLE) {
         VkFormatProperties properties;
         vkGetPhysicalDeviceFormatProperties(target->context->device->physical, target->depth_format, &properties);
         if (!target->depth_copyable || (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) == 0U) {

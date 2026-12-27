@@ -12,9 +12,11 @@
 
 #include <cmocka.h>
 
-#ifdef __linux__
+#include "tests/support/posix.h"
+
 static unsigned calloc_failure_countdown;
 
+WRAP_CALLOC
 void *__real_calloc(size_t count, size_t size);
 void *__wrap_calloc(size_t count, size_t size)
 {
@@ -23,7 +25,6 @@ void *__wrap_calloc(size_t count, size_t size)
     }
     return __real_calloc(count, size);
 }
-#endif
 
 enum {
     RATE = 48000,
@@ -1460,7 +1461,6 @@ static void test_analyser_frequency_domain(void **state)
 static void test_allocation_failure(void **state)
 {
     (void)state;
-#ifdef __linux__
     sulfur_audio_graph_description desc = {.format = stereo_format(), .node_capacity = 2U, .connection_capacity = 2U};
     for (unsigned failure = 1U; failure <= 14U; failure++) {
         sulfur_audio_graph *graph = NULL;
@@ -1559,7 +1559,6 @@ static void test_allocation_failure(void **state)
     assert_int_equal(sulfur_audio_node_set_analyser(analyser, &config), SULFUR_STATUS_SUCCESS);
     sulfur_audio_graph_destroy(graph);
     sulfur_audio_sound_destroy(sound);
-#endif
 }
 
 int main(void)

@@ -256,12 +256,6 @@ int main(void)
     };
     sulfur_audio_stream *stream = NULL;
     sulfur_status status = sulfur_audio_playback_create(first, &probe, &stream);
-    if (status == SULFUR_STATUS_INITIALIZATION_FAILED && getenv("SULFUR_TEST_REQUIRE_PIPEWIRE") == NULL) {
-        puts("SKIP: no PipeWire daemon is reachable; set XDG_RUNTIME_DIR or PIPEWIRE_REMOTE");
-        sulfur_audio_context_destroy(second);
-        sulfur_audio_context_destroy(first);
-        return EXIT_SUCCESS;
-    }
     check(status == SULFUR_STATUS_SUCCESS, "open playback with automatic PipeWire");
     check(sulfur_audio_context_backend(first) == backend, "automatically selected the PipeWire backend");
     sulfur_audio_stream_destroy(stream);

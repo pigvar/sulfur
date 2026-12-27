@@ -65,13 +65,6 @@ static void pixels_and_retention(void **state)
     if (status == SULFUR_STATUS_SUCCESS) {
         status = sulfur_graphics_offscreen_target_create(graphics, width, height, &target);
     }
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION || status == SULFUR_STATUS_NO_PHYSICAL_DEVICES ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION) {
-        if (graphics != NULL) {
-            assert_int_equal(sulfur_graphics_context_destroy(graphics), SULFUR_STATUS_SUCCESS);
-        }
-        skip();
-    }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
     sulfur_event_context *events = NULL;
     sulfur_ui_context *ui = NULL;
@@ -205,13 +198,6 @@ static void card_skin_replaces_default_appearance(void **state)
     sulfur_status status = sulfur_graphics_context_create(&graphics);
     if (status == SULFUR_STATUS_SUCCESS) {
         status = sulfur_graphics_offscreen_target_create(graphics, width, height, &target);
-    }
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION || status == SULFUR_STATUS_NO_PHYSICAL_DEVICES ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION) {
-        if (graphics != NULL) {
-            assert_int_equal(sulfur_graphics_context_destroy(graphics), SULFUR_STATUS_SUCCESS);
-        }
-        skip();
     }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
     sulfur_event_context *events = NULL;

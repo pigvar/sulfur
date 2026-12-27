@@ -11,9 +11,11 @@
 
 #include <cmocka.h>
 
-#ifdef __linux__
+#include "tests/support/posix.h"
+
 static unsigned calloc_failure_countdown;
 
+WRAP_CALLOC
 void *__real_calloc(size_t count, size_t size);
 void *__wrap_calloc(size_t count, size_t size)
 {
@@ -22,7 +24,6 @@ void *__wrap_calloc(size_t count, size_t size)
     }
     return __real_calloc(count, size);
 }
-#endif
 
 enum {
     SAMPLE_RATE = 48000,
@@ -253,13 +254,11 @@ static void test_motion_contract(void **state)
     bool enabled = false;
     assert_int_equal(sulfur_audio_renderer_get_motion(renderer, NULL, &enabled), SULFUR_STATUS_INVALID_ARGUMENT);
     assert_int_equal(sulfur_audio_renderer_get_motion(renderer, &motion, NULL), SULFUR_STATUS_INVALID_ARGUMENT);
-#ifdef __linux__
     calloc_failure_countdown = 3U;
     assert_int_equal(sulfur_audio_renderer_enable_motion(renderer, &motion), SULFUR_STATUS_ALLOCATION_FAILED);
     calloc_failure_countdown = 0U;
     assert_int_equal(sulfur_audio_renderer_get_motion(renderer, &motion, &enabled), SULFUR_STATUS_SUCCESS);
     assert_false(enabled);
-#endif
 
     sulfur_audio_sound *first = impulse_sound();
     sulfur_audio_sound *second = impulse_sound();

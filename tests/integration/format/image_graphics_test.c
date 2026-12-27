@@ -221,11 +221,6 @@ static void test_ktx2_authored_bc_mips(void **state)
     const uint8_t *pixels;
     assert_int_equal(sulfur_image_get_pixels(image, &pixels), SULFUR_STATUS_UNSUPPORTED);
     const sulfur_status status = sulfur_graphics_texture_create_from_image(fixture->graphics, image, &fixture->texture);
-    if (status == SULFUR_STATUS_UNSUPPORTED) {
-        sulfur_image_destroy(image);
-        puts("BC1 texture sampling is unavailable on this Vulkan device.");
-        skip();
-    }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
     assert_int_equal(sulfur_graphics_texture_update_from_image(fixture->texture,
         (sulfur_graphics_image_region){0, 0, 4, 4}, image), SULFUR_STATUS_SUCCESS);
@@ -281,10 +276,6 @@ static void test_ktx2_compressed_mapping(void **state)
     assert_int_equal(layout.swizzle[0], SULFUR_IMAGE_SWIZZLE_B);
     const sulfur_status status = sulfur_graphics_texture_create_from_image(fixture->graphics, image, &fixture->texture);
     sulfur_image_destroy(image);
-    if (status == SULFUR_STATUS_UNSUPPORTED) {
-        puts("Mapped BC1 texture sampling is unavailable on this Vulkan device.");
-        skip();
-    }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
 
     uint8_t rendered[WIDTH * HEIGHT * 4U];
@@ -450,9 +441,6 @@ static void test_compressed_texture_regions(void **state)
     assert_int_equal(sulfur_image_create(&base, red_blocks, NULL, &image), SULFUR_STATUS_SUCCESS);
     const sulfur_status status = sulfur_graphics_texture_create_from_image(fixture->graphics, image, &fixture->texture);
     sulfur_image_destroy(image);
-    if (status == SULFUR_STATUS_UNSUPPORTED) {
-        skip();
-    }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
 
     const uint8_t green_blocks[16] = {0xe0,0x07,0,0,0,0,0,0, 0xe0,0x07,0,0,0,0,0,0};

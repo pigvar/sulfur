@@ -10,14 +10,18 @@
 #include <threads.h>
 #include <cmocka.h>
 
+#include "tests/support/posix.h"
+
 #define OK SULFUR_STATUS_SUCCESS
 #define BUSY SULFUR_STATUS_RESOURCE_BUSY
 #define INVALID SULFUR_STATUS_INVALID_ARGUMENT
 #define OOM SULFUR_STATUS_ALLOCATION_FAILED
 
-#ifdef __linux__
 static size_t allocations_until_failure = SIZE_MAX;
 
+WRAP_MALLOC
+WRAP_CALLOC
+WRAP_REALLOC
 void *__real_malloc(size_t size);
 void *__real_calloc(size_t count, size_t size);
 void *__real_realloc(void *data, size_t size);
@@ -41,7 +45,6 @@ void *__wrap_realloc(void *data, size_t size)
 {
     return fail_allocation() ? NULL : __real_realloc(data,size);
 }
-#endif
 
 struct fixture {
     uint32_t class_id;
@@ -392,7 +395,6 @@ static void test_long_graph(void **state)
     assert_int_equal(sulfur_cache_destroy(cache),OK);
 }
 
-#ifdef __linux__
 static void test_allocation_failures(void **state)
 {
     (void)state;
@@ -429,7 +431,6 @@ static void test_allocation_failures(void **state)
     assert_int_equal(sulfur_cache_destroy(cache),OK);
     assert_int_equal(f.destroyed,2);
 }
-#endif
 
 struct concurrent_cache_fixture {
     atomic_uint start, publishing;
@@ -517,9 +518,7 @@ int main(void)
         cmocka_unit_test(test_errors_and_accounting),
         cmocka_unit_test(test_long_graph),
         cmocka_unit_test(test_concurrent_workers),
-#ifdef __linux__
         cmocka_unit_test(test_allocation_failures),
-#endif
     };
     return cmocka_run_group_tests(tests,NULL,NULL);
 }

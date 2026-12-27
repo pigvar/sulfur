@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <cmocka.h>
 
+#include "tests/support/posix.h"
+
 static void check_primitive(const sulfur_primitive_mesh *mesh, unsigned sections)
 {
     assert_non_null(mesh);
@@ -643,10 +645,10 @@ static void test_oriented_tangents_and_invalid_inputs(void **state)
     sulfur_primitive_mesh_destroy(mesh);
 }
 
-#ifdef __linux__
 static bool fail_allocation;
 static unsigned remaining_allocations;
 
+WRAP_CALLOC
 void *__real_calloc(size_t count, size_t size);
 void *__wrap_calloc(size_t count, size_t size)
 {
@@ -681,7 +683,6 @@ static void test_primitive_allocation_failures(void **state)
     }
     fail();
 }
-#endif
 
 static void test_nurbs_curves(void **state)
 {
@@ -888,9 +889,7 @@ int main(void)
         cmocka_unit_test(test_extrusion_concave_cap),
         cmocka_unit_test(test_extrusion_cap_policies), cmocka_unit_test(test_extrusion_coordinate_precision),
         cmocka_unit_test(test_oriented_tangents_and_invalid_inputs),
-#ifdef __linux__
         cmocka_unit_test(test_primitive_allocation_failures),
-#endif
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

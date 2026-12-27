@@ -523,10 +523,6 @@ static void test_soft_particles(void **state)
     enum { SIZE = 64 };
     sulfur_graphics_context *context;
     sulfur_status status = sulfur_graphics_context_create(&context);
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION || status == SULFUR_STATUS_NO_PHYSICAL_DEVICES ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION) {
-        skip();
-    }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
     sulfur_scene *scene;
     assert_int_equal(sulfur_scene_create(NULL, &scene), SULFUR_STATUS_SUCCESS);
@@ -615,11 +611,6 @@ static void test_managed_shaders(void **state)
     sulfur_graphics_target *source = NULL, *destination = NULL;
     assert_int_equal(sulfur_graphics_context_create(&context), SULFUR_STATUS_SUCCESS);
     sulfur_status status = sulfur_graphics_offscreen_target_create(context, size, size, &source);
-    if (status == SULFUR_STATUS_NO_PHYSICAL_DEVICES || status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION) {
-        assert_int_equal(sulfur_graphics_context_destroy(context), SULFUR_STATUS_SUCCESS);
-        skip();
-    }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
     assert_int_equal(sulfur_graphics_offscreen_target_create(context, size, size, &destination), SULFUR_STATUS_SUCCESS);
     sulfur_graphics_shader_description desc = {
@@ -740,11 +731,6 @@ static void test_scene_occurrence_shaders(void **state)
     sulfur_graphics_target *target;
     assert_int_equal(sulfur_graphics_context_create(&context), SULFUR_STATUS_SUCCESS);
     const sulfur_status status = sulfur_graphics_offscreen_target_create(context, SIZE, SIZE, &target);
-    if (status == SULFUR_STATUS_NO_PHYSICAL_DEVICES || status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION) {
-        assert_int_equal(sulfur_graphics_context_destroy(context), SULFUR_STATUS_SUCCESS);
-        skip();
-    }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
     const sulfur_graphics_shader_description desc = {
         .kind = SULFUR_GRAPHICS_SHADER_GEOMETRY,
@@ -880,10 +866,6 @@ static void test_shader_resources(void **state)
     enum { WIDTH = 320, HEIGHT = 240 };
     showcase_frame frame = {.width = WIDTH, .height = HEIGHT};
     sulfur_status status = sulfur_graphics_context_create(&frame.graphics);
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION || status == SULFUR_STATUS_NO_PHYSICAL_DEVICES ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION) {
-        skip();
-    }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
     assert_int_equal(sulfur_graphics_offscreen_target_create(frame.graphics, WIDTH, HEIGHT, &frame.target),
         SULFUR_STATUS_SUCCESS);
@@ -934,10 +916,6 @@ static void test_soft_fade(void **state)
     (void)state;
     sulfur_graphics_context *graphics = NULL;
     sulfur_status status = sulfur_graphics_context_create(&graphics);
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION || status == SULFUR_STATUS_NO_PHYSICAL_DEVICES ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION) {
-        skip();
-    }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
     enum { size = 32 };
     sulfur_graphics_target *target = NULL;
@@ -1013,10 +991,6 @@ static void test_chart_rendering(void **state)
     (void)state;
     sulfur_graphics_context *graphics = NULL;
     sulfur_status status = sulfur_graphics_context_create(&graphics);
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION || status == SULFUR_STATUS_NO_PHYSICAL_DEVICES ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION) {
-        skip();
-    }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
     sulfur_graphics_target *target = NULL;
     assert_int_equal(sulfur_graphics_offscreen_target_create(graphics, 256, 256, &target), SULFUR_STATUS_SUCCESS);
@@ -1085,10 +1059,6 @@ static void test_texture_readback(void **state)
     (void)state;
     sulfur_graphics_context *graphics = NULL;
     sulfur_status status = sulfur_graphics_context_create(&graphics);
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION || status == SULFUR_STATUS_NO_PHYSICAL_DEVICES ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION) {
-        skip();
-    }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
     sulfur_graphics_target *target = NULL;
     assert_int_equal(sulfur_graphics_offscreen_target_create(graphics, 8U, 6U, &target), SULFUR_STATUS_SUCCESS);
@@ -1222,10 +1192,6 @@ static void test_post_process(void **state)
     (void)state;
     sulfur_graphics_context *graphics = NULL;
     sulfur_status status = sulfur_graphics_context_create(&graphics);
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION || status == SULFUR_STATUS_NO_PHYSICAL_DEVICES ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION) {
-        skip();
-    }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
     enum { extent = 64 };
     sulfur_graphics_target *target = NULL;
@@ -1343,10 +1309,6 @@ static void test_batched_commands_and_command_lists(void **state)
     enum { SIZE = 64 };
     sulfur_graphics_context *context = NULL;
     sulfur_status status = sulfur_graphics_context_create(&context);
-    if (status == SULFUR_STATUS_NO_VULKAN_IMPLEMENTATION || status == SULFUR_STATUS_NO_PHYSICAL_DEVICES ||
-        status == SULFUR_STATUS_UNSUPPORTED_VULKAN_VERSION) {
-        skip();
-    }
     assert_int_equal(status, SULFUR_STATUS_SUCCESS);
 
     sulfur_graphics_target *target = NULL;

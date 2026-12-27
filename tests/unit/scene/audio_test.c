@@ -11,9 +11,11 @@
 
 #include <cmocka.h>
 
-#ifdef __linux__
+#include "tests/support/posix.h"
+
 static unsigned calloc_failure_countdown;
 
+WRAP_CALLOC
 void *__real_calloc(size_t count, size_t size);
 void *__wrap_calloc(size_t count, size_t size)
 {
@@ -22,7 +24,6 @@ void *__wrap_calloc(size_t count, size_t size)
     }
     return __real_calloc(count, size);
 }
-#endif
 
 typedef struct listening_room {
     sulfur_scene *scene;
@@ -212,7 +213,6 @@ static void test_bridge_contract(void **state)
     assert_int_equal(sulfur_scene_audio_update(NULL, &listener), SULFUR_STATUS_INVALID_ARGUMENT);
     sulfur_scene_audio_destroy(bridge);
 
-#ifdef __linux__
     for (unsigned failure = 1U; failure <= 2U; failure++) {
         bridge = (sulfur_scene_audio *)1;
         calloc_failure_countdown = failure;
@@ -221,7 +221,6 @@ static void test_bridge_contract(void **state)
         assert_null(bridge);
     }
     calloc_failure_countdown = 0U;
-#endif
     sulfur_audio_element_destroy(other);
     sulfur_audio_sound_destroy(other_sound);
     close_room(&room);

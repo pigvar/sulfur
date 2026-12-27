@@ -19,6 +19,15 @@
 #define X_OK 0
 #define mkdir(path, mode) _mkdir(path)
 
+#define WRAP_ALLOCATOR(name, parameters, arguments) \
+    extern void *(*__real___imp_##name) parameters; \
+    void *__wrap_##name parameters; \
+    void *(*__wrap___imp_##name) parameters = __wrap_##name; \
+    static inline void *__real_##name parameters { return __real___imp_##name arguments; }
+#define WRAP_MALLOC WRAP_ALLOCATOR(malloc, (size_t size), (size))
+#define WRAP_CALLOC WRAP_ALLOCATOR(calloc, (size_t count, size_t size), (count, size))
+#define WRAP_REALLOC WRAP_ALLOCATOR(realloc, (void *data, size_t size), (data, size))
+
 static inline int mkstemp(char *path)
 {
     return _mktemp_s(path, strlen(path) + 1U) == 0 ?
@@ -48,6 +57,10 @@ static inline int run_binary(char *const argv[], bool clear_wayland)
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#define WRAP_MALLOC
+#define WRAP_CALLOC
+#define WRAP_REALLOC
 
 static inline int run_binary(char *const argv[], bool clear_wayland)
 {
