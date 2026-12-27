@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <sulfur/audio/graph.h>
 #include <sulfur/math.h>
 

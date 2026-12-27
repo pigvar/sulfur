@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <sulfur/mesh.h>
 
 #include <math.h>

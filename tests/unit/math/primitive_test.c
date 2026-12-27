@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <sulfur/math.h>
 
 #include <math.h>

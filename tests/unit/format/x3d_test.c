@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #define _POSIX_C_SOURCE 200809L
 #include <sulfur/animation.h>
 #include <sulfur/format/x3d_static_scene.h>

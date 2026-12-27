@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <sulfur/math/arithmetic.h>
 #include <sulfur/math/transform.h>
 #include <sulfur/scene.h>

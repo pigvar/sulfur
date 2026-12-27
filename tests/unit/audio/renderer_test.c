@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <sulfur/audio/acoustics.h>
 #include <sulfur/audio/ambisonics.h>
 

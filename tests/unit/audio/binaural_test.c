@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <sulfur/audio/binaural.h>
 #include <sulfur/math.h>
 

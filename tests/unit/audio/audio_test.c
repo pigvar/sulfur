@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <audio/audio_internal.h>
 
 #include <setjmp.h>

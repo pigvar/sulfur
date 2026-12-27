@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <sulfur/audio/hrtf.h>
 
 #include <math.h>

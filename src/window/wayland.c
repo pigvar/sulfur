@@ -418,6 +418,10 @@ static void registry_global(void *data, struct wl_registry *registry,
     } else if (strcmp(interface, wl_seat_interface.name) == 0 && native->seat == NULL) {
         native->seat = wl_registry_bind(registry, name, &wl_seat_interface,
                                         version < 5U ? version : 5U);
+        if (native->seat != NULL && wl_seat_add_listener(native->seat, &seat_listener, native) < 0) {
+            wl_seat_destroy(native->seat);
+            native->seat = NULL;
+        }
     } else if (strcmp(interface, wl_data_device_manager_interface.name) == 0 &&
                native->data_device_manager == NULL) {
         native->data_device_manager = wl_registry_bind(registry, name,
@@ -535,7 +539,7 @@ static void cancel_contacts(struct sulfur_wayland_context *native, const sulfur_
 sulfur_status sulfur_window_wayland_attach_input(sulfur_window_context *context)
 {
     struct sulfur_wayland_context *native = context->native;
-    if (native == NULL || native->seat == NULL) {
+    if (native == NULL) {
         return SULFUR_STATUS_UNSUPPORTED;
     }
     if (native->clipboard != NULL) {
@@ -893,7 +897,6 @@ sulfur_status sulfur_window_wayland_context_init(sulfur_window_context *context)
         wl_display_roundtrip(native->display) < 0 ||
         native->compositor == NULL || native->wm_base == NULL ||
         xdg_wm_base_add_listener(native->wm_base, &wm_base_listener, native) < 0 ||
-        (native->seat != NULL && wl_seat_add_listener(native->seat, &seat_listener, native) < 0) ||
         wl_display_roundtrip(native->display) < 0) {
         sulfur_window_wayland_context_destroy(context);
         return SULFUR_STATUS_INITIALIZATION_FAILED;
